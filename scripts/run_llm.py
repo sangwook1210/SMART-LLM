@@ -99,6 +99,13 @@ if __name__ == "__main__":
             gt_test_tasks.append(list(json.loads(line).values())[2])
             trans_cnt_tasks.append(list(json.loads(line).values())[3])
             max_trans_cnt_tasks.append(list(json.loads(line).values())[4])
+
+    # TEMP: 테스트 목적으로 첫 번째 작업만 실행
+    test_tasks = test_tasks[:1]
+    robots_test_tasks = robots_test_tasks[:1]
+    gt_test_tasks = gt_test_tasks[:1]
+    trans_cnt_tasks = trans_cnt_tasks[:1]
+    max_trans_cnt_tasks = max_trans_cnt_tasks[:1]
                     
     print(f"\n----Test set tasks----\n{test_tasks}\nTotal: {len(test_tasks)} tasks\n")
     # prepare list of robots for the tasks
