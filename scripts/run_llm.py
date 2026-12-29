@@ -41,7 +41,7 @@ def LM(prompt, gpt_version, max_tokens=128, temperature=0, stop=None, logprobs=1
         return response, response["choices"][0]["message"]["content"].strip()
 
 def set_api_key(openai_api_key):
-    openai.api_key = Path(openai_api_key + '.txt').read_text()
+    openai.api_key = os.environ["OPENAI_API_KEY"]
 
 # Function returns object list with name and properties.
 def convert_to_dict_objprop(objs, obj_mass):
