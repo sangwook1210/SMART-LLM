@@ -21,22 +21,22 @@ import resources.robots as robots
 def LM(prompt, gpt_version, max_tokens=128, temperature=0, stop=None, logprobs=1, frequency_penalty=0):
     
     if "gpt" not in gpt_version:
-        response = openai.Completion.create(model=gpt_version, 
-                                            prompt=prompt, 
-                                            max_tokens=max_tokens, 
-                                            temperature=temperature, 
-                                            stop=stop, 
-                                            logprobs=logprobs, 
-                                            frequency_penalty = frequency_penalty)
+        response = openai.ChatCompletion.create(model=gpt_version,
+                                            messages=prompt,
+                                            max_completion_tokens=max_tokens,
+                                            reasoning_effort="none",
+                                            temperature=temperature,
+                                            frequency_penalty=frequency_penalty)
         
         return response, response["choices"][0]["text"].strip()
     
     else:
-        response = openai.ChatCompletion.create(model=gpt_version, 
-                                            messages=prompt, 
-                                            max_tokens=max_tokens, 
-                                            temperature=temperature, 
-                                            frequency_penalty = frequency_penalty)
+        response = openai.ChatCompletion.create(model=gpt_version,
+                                            messages=prompt,
+                                            max_completion_tokens=max_tokens,
+                                            reasoning_effort="none",
+                                            temperature=temperature,
+                                            frequency_penalty=frequency_penalty)
         
         return response, response["choices"][0]["message"]["content"].strip()
 
@@ -65,8 +65,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--floor-plan", type=int, required=True)
     parser.add_argument("--openai-api-key-file", type=str, default="api_key")
-    parser.add_argument("--gpt-version", type=str, default="gpt-4", 
-                        choices=['gpt-3.5-turbo', 'gpt-4', 'gpt-3.5-turbo-16k'])
+    parser.add_argument("--gpt-version", type=str, default="gpt-6-luna", 
+                        choices=['gpt-6-luna'])
     
     parser.add_argument("--prompt-decompse-set", type=str, default="train_task_decompose", 
                         choices=['train_task_decompose'])
