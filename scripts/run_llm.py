@@ -8,7 +8,7 @@ from datetime import datetime
 import random
 import subprocess
 
-import openai
+from openai import OpenAI
 import ai2thor.controller
 
 import sys
@@ -18,30 +18,28 @@ import resources.actions as actions
 import resources.robots as robots
 
 
-def LM(prompt, gpt_version, max_tokens=128, temperature=0, stop=None, logprobs=1, frequency_penalty=0):
-    
-    if "gpt" not in gpt_version:
-        response = openai.ChatCompletion.create(model=gpt_version,
-                                            messages=prompt,
-                                            max_completion_tokens=max_tokens,
-                                            reasoning_effort="none",
-                                            temperature=temperature,
-                                            frequency_penalty=frequency_penalty)
-        
-        return response, response["choices"][0]["text"].strip()
-    
-    else:
-        response = openai.ChatCompletion.create(model=gpt_version,
-                                            messages=prompt,
-                                            max_completion_tokens=max_tokens,
-                                            reasoning_effort="none",
-                                            temperature=temperature,
-                                            frequency_penalty=frequency_penalty)
-        
-        return response, response["choices"][0]["message"]["content"].strip()
+client = None
+
+def LM(prompt, gpt_version, max_tokens=128,
+       temperature=0, stop=None, logprobs=1,
+       frequency_penalty=0):
+
+    response = client.chat.completions.create(
+        model=gpt_version,
+        messages=prompt,
+        max_completion_tokens=max_tokens
+    )
+
+    text = response.choices[0].message.content.strip()
+
+    return response, text
+
 
 def set_api_key(openai_api_key):
-    openai.api_key = os.environ["OPENAI_API_KEY"]
+    global client
+    client = OpenAI(
+        api_key=os.environ["OPENAI_API_KEY"]
+    )
 
 # Function returns object list with name and properties.
 def convert_to_dict_objprop(objs, obj_mass):
