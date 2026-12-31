@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import time
 import threading
+import sys
 import cv2
 import numpy as np
 from ai2thor.controller import Controller
@@ -13,6 +14,8 @@ from collections import deque
 import random
 import os
 from glob import glob
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(sys.argv[0]))
 
 def closest_node(node, nodes, no_robot, clost_node_location):
     crps = []
@@ -29,7 +32,7 @@ def distance_pts(p1: Tuple[float, float, float], p2: Tuple[float, float, float])
 def generate_video():
     frame_rate = 5
     # input_path, prefix, char_id=0, image_synthesis=['normal'], frame_rate=5
-    cur_path = os.path.dirname(__file__) + "/*/"
+    cur_path = SCRIPT_DIR + "/*/"
     for imgs_folder in glob(cur_path, recursive = False):
         view = imgs_folder.split('/')[-2]
         if not os.path.isdir(imgs_folder):
