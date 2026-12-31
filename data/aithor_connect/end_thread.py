@@ -6,10 +6,16 @@ for i in range(25):
     time.sleep(0.1)
 
 task_over = True
-time.sleep(5)
+# time.sleep(5)
+# action_queue에 남은 명령까지 모두 처리할 때까지 대기
+actions_thread.join()
 
 
-exec = float(success_exec) / float(total_exec)
+if total_exec > 0:
+    exec = float(success_exec) / float(total_exec)
+else:
+    exec = 0.0
+    print("WARNING: No executable actions were recorded.")
 
 print (ground_truth)
 objs = list([obj for obj in c.last_event.metadata["objects"]])

@@ -62,7 +62,7 @@ def exec_actions():
     
     img_counter = 0
     
-    while not task_over:
+    while not task_over or len(action_queue) > 0:
         if len(action_queue) > 0:
             try:
                 act = action_queue[0]
