@@ -234,6 +234,30 @@ if __name__ == "__main__":
                         "Return ONLY executable Python source code. "
                         "Do not include explanations, natural language, "
                         "or Markdown code fences."
+                        "Important instructions for code generation: "
+
+                        "1. Do NOT import GoToObject, PickupObject, SliceObject,"
+                        "or any other robot action functions from a module named 'skills'."
+
+                        "2. All required robot action functions are already defined"
+                        "in the execution environment. You can call them directly."
+
+                        "3. The variable `robots` is a list of robot dictionaries."
+                        "Each robot dictionary contains information such as"
+                        "its name, skills, and mass."
+
+                        "4. When selecting a robot, use the robot dictionary itself."
+                        "For example:"
+                            "robot = robots[0]"
+
+                        "Do NOT use:"
+                            "robot = robots[0]['name']"
+
+                        "5. Pass the robot dictionary directly to robot action functions."
+
+                        "6. Generate executable Python code only."
+                        "Do NOT include explanations, Markdown code fences,"
+                        "or any text outside the Python code."
                     )
                 },
                 {
