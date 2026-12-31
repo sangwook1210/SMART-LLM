@@ -24,6 +24,20 @@ for i in range (no_robot):
     c.step(dict(action="Teleport", position=init_pos, agentId=i))
     
 objs = list([obj["objectId"] for obj in c.last_event.metadata["objects"]])
+
+print("\n========== OBJECT INFORMATION ==========")
+
+for obj in c.last_event.metadata["objects"]:
+    if obj["objectType"] in ["Knife", "Tomato", "Apple"]:
+        print(
+            "Type:", obj["objectType"],
+            "| ID:", obj["objectId"],
+            "| Position:", obj["position"],
+            "| isPickedUp:", obj.get("isPickedUp"),
+            "| isSliced:", obj.get("isSliced")
+        )
+
+print("========================================\n")
 # print (objs)
     
 # x = c.step(dict(action="RemoveFromScene", objectId='Lettuce|+01.11|+00.83|-01.43'))
@@ -86,12 +100,35 @@ def exec_actions():
                     multi_agent_event = c.step(action="RotateRight", degrees=act['degrees'], agentId=act['agent_id'])
                     
                 elif act['action'] == 'PickupObject':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="PickupObject", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
+                        total_exec += 1
+
+                        multi_agent_event = c.step(
+                            action="PickupObject",
+                            objectId=act['objectId'],
+                            agentId=act['agent_id'],
+                            forceAction=True
+                        )
+
+                        agent_event = multi_agent_event.events[act['agent_id']]
+                        agent_meta = agent_event.metadata
+
+                        print("\n========== PICKUP RESULT ==========")
+                        print("Agent ID:", act['agent_id'])
+                        print("Target Object:", act['objectId'])
+                        print("Error:", agent_meta.get('errorMessage'))
+
+                        inventory = agent_meta.get(
+                            'inventoryObjects',
+                            agent_meta.get('agent', {}).get('inventoryObjects', [])
+                        )
+
+                        print("Inventory:", inventory)
+                        print("===================================\n")
+
+                        if agent_meta.get('errorMessage', "") != "":
+                            print(agent_meta['errorMessage'])
+                        else:
+                            success_exec += 1
  
                 elif act['action'] == 'PutObject':
                     total_exec += 1
@@ -135,10 +172,42 @@ def exec_actions():
                         success_exec += 1
                         
                 elif act['action'] == 'SliceObject':
+                    
                     total_exec += 1
-                    multi_agent_event = c.step(action="SliceObject", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
+
+                    multi_agent_event = c.step(
+                        action="SliceObject",
+                        objectId=act['objectId'],
+                        agentId=act['agent_id'],
+                        forceAction=True
+                    )
+
+                    agent_event = multi_agent_event.events[act['agent_id']]
+                    agent_meta = agent_event.metadata
+
+                    print("\n========== SLICE RESULT ==========")
+                    print("Agent ID:", act['agent_id'])
+                    print("Target Object:", act['objectId'])
+                    print("Error:", agent_meta.get('errorMessage'))
+
+                    target = next(
+                        (
+                            obj for obj in agent_meta['objects']
+                            if obj['objectId'] == act['objectId']
+                        ),
+                        None
+                    )
+
+                    if target is not None:
+                        print("Object Type:", target['objectType'])
+                        print("isSliced:", target.get('isSliced'))
+                    else:
+                        print("Target object not found in metadata.")
+
+                    print("==================================\n")
+
+                    if agent_meta.get('errorMessage', "") != "":
+                        print(agent_meta['errorMessage'])
                     else:
                         success_exec += 1
                         
