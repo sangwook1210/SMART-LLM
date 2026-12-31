@@ -27,12 +27,18 @@ def LM(prompt, gpt_version, max_tokens=128,
     response = client.chat.completions.create(
         model=gpt_version,
         messages=prompt,
-        max_completion_tokens=max_tokens
+        max_completion_tokens=max_tokens,
+        reasoning_effort="none"
     )
 
-    text = response.choices[0].message.content.strip()
+    text = response.choices[0].message.content or ""
 
-    return response, text
+    if not text.strip():
+        print("WARNING: Empty model response")
+        print("Finish reason:", response.choices[0].finish_reason)
+        print("Usage:", response.usage)
+
+    return response, text.strip()
 
 
 def set_api_key(openai_api_key):
@@ -220,8 +226,27 @@ if __name__ == "__main__":
             _, text = LM(curr_prompt, args.gpt_version, max_tokens=1000, stop=["def"], frequency_penalty=0.30)
         else:            
             # using variants of gpt 4 or 3.5
-            messages = [{"role": "system", "content": "You are a Robot Task Allocation Expert"},{"role": "user", "content": curr_prompt}]
-            _, text = LM(messages, args.gpt_version, max_tokens=1400, frequency_penalty=0.4)
+            messages = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a Python code generator. "
+                        "Return ONLY executable Python source code. "
+                        "Do not include explanations, natural language, "
+                        "or Markdown code fences."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": curr_prompt
+                }
+            ]
+            _, text = LM(
+                messages,
+                args.gpt_version,
+                max_tokens=1400,
+                frequency_penalty=0.4
+            )
 
         code_plan.append(text)
     
