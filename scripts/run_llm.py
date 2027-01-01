@@ -99,15 +99,15 @@ if __name__ == "__main__":
     with open (f"./data/{args.test_set}/FloorPlan{args.floor_plan}.json", "r") as f:
         for line in f.readlines():
             data = json.loads(line)
+            values = list(data.values())
 
-            test_tasks.append(list(json.loads(line).values())[0])
-            robots_test_tasks.append(list(json.loads(line).values())[1])
-            if len(data) > 2:
-                gt_test_tasks.append(list(data.values())[2])
-            else:
-                gt_test_tasks.append([])
-            trans_cnt_tasks.append(list(json.loads(line).values())[3])
-            max_trans_cnt_tasks.append(list(json.loads(line).values())[4])
+            test_tasks.append(values[0])
+            robots_test_tasks.append(values[1])
+
+            # Optional evaluation fields
+            gt_test_tasks.append(values[2] if len(values) > 2 else [])
+            trans_cnt_tasks.append(values[3] if len(values) > 3 else 0)
+            max_trans_cnt_tasks.append(values[4] if len(values) > 4 else 0)
 
                     
     print(f"\n----Test set tasks----\n{test_tasks}\nTotal: {len(test_tasks)} tasks\n")
