@@ -128,16 +128,15 @@ def submit_action(action):
     return item.get("_event")
 
 
-# Diagnostics: measure every Controller.step() executed by the action worker.
-# Ordinary navigation frames are sampled; important state-changing interactions
-# are always captured immediately after completion.
-IMAGE_SAVE_EVERY = 3
-CAPTURE_AFTER_ACTIONS = {"BreakObject", "ToggleObjectOn", "ToggleObjectOff", "Done"}
+# Match the original SMART-LLM capture density: save every simulator step.
+# This includes both ObjectNavExpertAction and the primitive action it returns.
+FRAME_COUNTER = 0
 STEP_TIME_STATS = {}
 
 
 def timed_controller_step(action_name, **kwargs):
-    """Run one Controller.step(), log its duration, and record heading changes."""
+    """Run one Controller.step(), save every resulting frame, and log timing."""
+    global FRAME_COUNTER
     agent_id = kwargs.get("agentId")
     before_rotation = None
 
@@ -160,6 +159,28 @@ def timed_controller_step(action_name, **kwargs):
         f"elapsed={elapsed:.4f}s"
     )
 
+    # Save every Controller.step() result, not merely every queued plan action.
+    # Save all agents' views and the top-view frame to keep the video smooth.
+    if hasattr(event, "events"):
+        for i, agent_event in enumerate(event.events):
+            folder = os.path.join(SCRIPT_DIR, f"agent_{i+1}")
+            os.makedirs(folder, exist_ok=True)
+            filename = os.path.join(folder, f"img_{FRAME_COUNTER:06d}.png")
+            cv2.imwrite(filename, agent_event.cv2img)
+
+        try:
+            frames = event.events[0].third_party_camera_frames
+            if frames:
+                top_view = cv2.cvtColor(frames[-1], cv2.COLOR_BGR2RGB)
+                folder = os.path.join(SCRIPT_DIR, "top_view")
+                os.makedirs(folder, exist_ok=True)
+                filename = os.path.join(folder, f"img_{FRAME_COUNTER:06d}.png")
+                cv2.imwrite(filename, top_view)
+        except (AttributeError, IndexError, TypeError):
+            pass
+
+        FRAME_COUNTER += 1
+
     if agent_id is not None and action_name in ("RotateLeft", "RotateRight"):
         try:
             after_rotation = (
@@ -178,7 +199,8 @@ def timed_controller_step(action_name, **kwargs):
 
 
 def exec_actions():
-    global total_exec, success_exec
+    global total_exec, success_exec, FRAME_COUNTER
+    FRAME_COUNTER = 0
 
     # Recreate image folders for this run.
     cur_path = SCRIPT_DIR + "/*/"
@@ -191,6 +213,159 @@ def exec_actions():
 
     img_counter = 0
     action_count = 0
+
+    OBJECT_INTERACTION_ACTIONS = {
+        "PickupObject", "PutObject", "ToggleObjectOn", "ToggleObjectOff",
+        "OpenObject", "CloseObject", "SliceObject", "BreakObject",
+        "CleanObject", "ThrowObject"
+    }
+
+    def get_agent_target(agent_id, object_id):
+        agent_event = c.last_event.events[agent_id]
+        objects = agent_event.metadata.get("objects", [])
+        return agent_event, next(
+            (obj for obj in objects if obj.get("objectId") == object_id),
+            None
+        )
+
+    def ensure_target_visible(agent_id, object_id, action_name):
+        """Do not allow object interaction until its target is visible."""
+        agent_event, target = get_agent_target(agent_id, object_id)
+        if target is None:
+            raise RuntimeError(
+                f"[VISIBILITY BLOCK] {action_name}: objectId not found: {object_id}"
+            )
+        if target.get("visible") is True:
+            return
+
+        target_pos = target.get("axisAlignedBoundingBox", {}).get(
+            "center", target.get("position", {})
+        )
+        if not all(k in target_pos for k in ("x", "z")):
+            raise RuntimeError(
+                f"[VISIBILITY BLOCK] Cannot determine target position: {object_id}"
+            )
+
+        print(
+            f"[VISIBILITY RETRY] action={action_name}, agent={agent_id}, "
+            f"object={object_id}, initial_visible={target.get('visible')}, "
+            f"distance={target.get('distance')}"
+        )
+
+        # Candidate positions are reachable floor positions near the target.
+        current_pos = agent_event.metadata["agent"]["position"]
+        current_xz = (current_pos["x"], current_pos["z"])
+        candidates = []
+        for pos in reachable_positions_:
+            dx = pos["x"] - target_pos["x"]
+            dz = pos["z"] - target_pos["z"]
+            d_target = math.sqrt(dx * dx + dz * dz)
+            if 0.40 <= d_target <= 1.25:
+                d_current = math.sqrt(
+                    (pos["x"] - current_xz[0]) ** 2
+                    + (pos["z"] - current_xz[1]) ** 2
+                )
+                # Skip the current grid cell; recovery must try a new position.
+                if d_current >= 0.15:
+                    candidates.append((d_current, pos))
+        candidates.sort(key=lambda item: item[0])
+
+        # Try a small number of nearby reachable positions, nearest first.
+        # At each position, face the target and sweep camera pitch.
+        tried_positions = 0
+        for _, pos in candidates:
+            if tried_positions >= 8:
+                break
+            tried_positions += 1
+
+            before_meta = c.last_event.events[agent_id].metadata
+            before_agent = before_meta["agent"]
+            rotation = before_agent["rotation"]
+            horizon = float(before_agent.get("cameraHorizon", 0.0))
+
+            teleport_event = timed_controller_step(
+                "Teleport",
+                action="Teleport",
+                position={"x": pos["x"], "y": pos["y"], "z": pos["z"]},
+                rotation=rotation,
+                horizon=horizon,
+                agentId=agent_id
+            )
+            tele_meta = teleport_event.events[agent_id].metadata
+            if not tele_meta.get("lastActionSuccess", False):
+                continue
+
+            # Compute yaw toward the object's horizontal position.
+            agent_pos = tele_meta["agent"]["position"]
+            dx = target_pos["x"] - agent_pos["x"]
+            dz = target_pos["z"] - agent_pos["z"]
+            if math.hypot(dx, dz) > 1e-6:
+                desired_yaw = (math.degrees(math.atan2(dx, dz)) + 360.0) % 360.0
+                current_yaw = float(tele_meta["agent"]["rotation"]["y"])
+                delta_yaw = (desired_yaw - current_yaw + 180.0) % 360.0 - 180.0
+                if abs(delta_yaw) > 1.0:
+                    turn_action = "RotateRight" if delta_yaw > 0 else "RotateLeft"
+                    timed_controller_step(
+                        turn_action,
+                        action=turn_action,
+                        degrees=abs(delta_yaw),
+                        agentId=agent_id
+                    )
+
+            # Try current pitch, then progressively lower and raise the camera.
+            latest_agent = c.last_event.events[agent_id].metadata["agent"]
+            current_horizon = float(latest_agent.get("cameraHorizon", 0.0))
+            desired_horizons = [
+                current_horizon,
+                min(current_horizon + 15.0, 60.0),
+                min(current_horizon + 30.0, 60.0),
+                max(current_horizon - 15.0, -30.0),
+                max(current_horizon - 30.0, -30.0)
+            ]
+            seen_horizons = set()
+            for desired_horizon in desired_horizons:
+                desired_horizon = round(desired_horizon, 1)
+                if desired_horizon in seen_horizons:
+                    continue
+                seen_horizons.add(desired_horizon)
+
+                current_meta = c.last_event.events[agent_id].metadata
+                current_agent = current_meta["agent"]
+                now_horizon = float(current_agent.get("cameraHorizon", 0.0))
+                pitch_delta = desired_horizon - now_horizon
+                if abs(pitch_delta) > 1.0:
+                    pitch_action = "LookDown" if pitch_delta > 0 else "LookUp"
+                    pitch_event = timed_controller_step(
+                        pitch_action,
+                        action=pitch_action,
+                        degrees=abs(pitch_delta),
+                        agentId=agent_id
+                    )
+                    if not pitch_event.events[agent_id].metadata.get(
+                        "lastActionSuccess", False
+                    ):
+                        continue
+
+                _, refreshed_target = get_agent_target(agent_id, object_id)
+                if refreshed_target and refreshed_target.get("visible") is True:
+                    print(
+                        f"[VISIBILITY RECOVERED] action={action_name}, "
+                        f"agent={agent_id}, object={object_id}, "
+                        f"distance={refreshed_target.get('distance')}, "
+                        f"cameraHorizon="
+                        f"{c.last_event.events[agent_id].metadata['agent'].get('cameraHorizon')}"
+                    )
+                    return
+
+        # Hard stop: never send the interaction while visible=False.
+        _, final_target = get_agent_target(agent_id, object_id)
+        raise RuntimeError(
+            f"[VISIBILITY BLOCK] Refusing {action_name}: "
+            f"{object_id} is still not visible after {tried_positions} "
+            f"nearby-position attempts. "
+            f"visible={final_target.get('visible') if final_target else None}, "
+            f"distance={final_target.get('distance') if final_target else None}"
+        )
 
     while True:
         with action_condition:
@@ -258,6 +433,13 @@ def exec_actions():
                     degrees=act["degrees"],
                     agentId=agent_id
                 )
+            elif action_name in {"LookUp", "LookDown"}:
+                multi_agent_event = timed_controller_step(
+                    action_name,
+                    action=action_name,
+                    degrees=act.get("degrees", 15),
+                    agentId=agent_id
+                )
 
             elif action_name in {
                 "PickupObject", "PutObject", "ToggleObjectOn", "ToggleObjectOff",
@@ -270,6 +452,17 @@ def exec_actions():
                     kwargs["objectId"] = act["objectId"]
                 if action_name == "ThrowObject":
                     kwargs["moveMagnitude"] = 7
+
+                # Every object interaction is gated by the acting agent's
+                # current per-agent visibility metadata.
+                target_id = act.get("objectId")
+                if action_name in OBJECT_INTERACTION_ACTIONS:
+                    if not target_id:
+                        raise RuntimeError(
+                            f"[VISIBILITY BLOCK] {action_name} has no objectId."
+                        )
+                    ensure_target_visible(agent_id, target_id, action_name)
+
                 # Do not bypass AI2-THOR's distance/visibility checks.
                 # A successful action should represent a physically valid interaction.
                 multi_agent_event = timed_controller_step(action_name, **kwargs)
@@ -350,38 +543,10 @@ def exec_actions():
             else:
                 raise ValueError(f"Unsupported action: {action_name}")
 
-            # Save every N processed queue items; always preserve the Done state.
+            # Frames are captured inside timed_controller_step(), once per
+            # actual Controller.step() (including navigation primitives).
             if multi_agent_event is not None:
                 action_count += 1
-                should_save_frame = (
-                    action_count % IMAGE_SAVE_EVERY == 0
-                    or action_name in CAPTURE_AFTER_ACTIONS
-                )
-
-                if should_save_frame:
-                    for i, event in enumerate(multi_agent_event.events):
-                        filename = os.path.join(
-                            SCRIPT_DIR, f"agent_{i+1}",
-                            f"img_{img_counter:05d}.png"
-                        )
-                        cv2.imwrite(filename, event.cv2img)
-
-                    frames = c.last_event.events[0].third_party_camera_frames
-                    if frames:
-                        top_view_rgb = cv2.cvtColor(frames[-1], cv2.COLOR_BGR2RGB)
-                        filename = os.path.join(
-                            SCRIPT_DIR, "top_view", f"img_{img_counter:05d}.png"
-                        )
-                        cv2.imwrite(filename, top_view_rgb)
-
-                    if action_name in CAPTURE_AFTER_ACTIONS:
-                        print(
-                            f"[FRAME CAPTURED] action={action_name}, "
-                            f"frame_index={img_counter}, "
-                            f"reason=immediate_post_action"
-                        )
-
-                    img_counter += 1
 
             act["_event"] = multi_agent_event
 
