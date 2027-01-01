@@ -105,6 +105,53 @@ def submit_action(action):
     return item.get("_event")
 
 
+# Diagnostics: measure every Controller.step() executed by the action worker.
+# Images are saved once per N processed action-queue items (not per internal c.step).
+IMAGE_SAVE_EVERY = 3
+STEP_TIME_STATS = {}
+
+
+def timed_controller_step(action_name, **kwargs):
+    """Run one Controller.step(), log its duration, and record heading changes."""
+    agent_id = kwargs.get("agentId")
+    before_rotation = None
+
+    if agent_id is not None:
+        try:
+            before_rotation = (
+                c.last_event.events[agent_id]
+                .metadata["agent"]["rotation"]["y"]
+            )
+        except (AttributeError, IndexError, KeyError, TypeError):
+            pass
+
+    start_time = time.perf_counter()
+    event = c.step(**kwargs)
+    elapsed = time.perf_counter() - start_time
+
+    STEP_TIME_STATS.setdefault(action_name, []).append(elapsed)
+    print(
+        f"[STEP TIME] action={action_name}, agent={agent_id}, "
+        f"elapsed={elapsed:.4f}s"
+    )
+
+    if agent_id is not None and action_name in ("RotateLeft", "RotateRight"):
+        try:
+            after_rotation = (
+                event.events[agent_id]
+                .metadata["agent"]["rotation"]["y"]
+            )
+            print(
+                f"[ROTATION] agent={agent_id}, action={action_name}, "
+                f"before={before_rotation:.1f}, after={after_rotation:.1f}, "
+                f"requested={kwargs.get('degrees', 0):.1f}"
+            )
+        except (AttributeError, IndexError, KeyError, TypeError):
+            print(f"[ROTATION] agent={agent_id}, after-rotation unavailable")
+
+    return event
+
+
 def exec_actions():
     global total_exec, success_exec
 
@@ -118,6 +165,7 @@ def exec_actions():
     os.makedirs(os.path.join(SCRIPT_DIR, "top_view"), exist_ok=True)
 
     img_counter = 0
+    action_count = 0
 
     while True:
         with action_condition:
@@ -135,15 +183,17 @@ def exec_actions():
 
             if action_name == "ObjectNavExpertAction":
                 before = c.last_event.events[agent_id].metadata["agent"]["position"]
-                nav_event = c.step({
-                    "action": "ObjectNavExpertAction",
-                    "position": act["position"],
-                    "agentId": agent_id
-                })
+                nav_event = timed_controller_step(
+                    "ObjectNavExpertAction",
+                    action="ObjectNavExpertAction",
+                    position=act["position"],
+                    agentId=agent_id
+                )
                 next_action = nav_event.metadata.get("actionReturn")
 
                 if next_action is not None:
-                    multi_agent_event = c.step(
+                    multi_agent_event = timed_controller_step(
+                        next_action,
                         action=next_action,
                         agentId=agent_id,
                         forceAction=True
@@ -161,16 +211,22 @@ def exec_actions():
                 )
 
             elif action_name == "MoveAhead":
-                multi_agent_event = c.step(action="MoveAhead", agentId=agent_id)
+                multi_agent_event = timed_controller_step("MoveAhead", action="MoveAhead", agentId=agent_id)
             elif action_name == "MoveBack":
-                multi_agent_event = c.step(action="MoveBack", agentId=agent_id)
+                multi_agent_event = timed_controller_step("MoveBack", action="MoveBack", agentId=agent_id)
             elif action_name == "RotateLeft":
-                multi_agent_event = c.step(
-                    action="RotateLeft", degrees=act["degrees"], agentId=agent_id
+                multi_agent_event = timed_controller_step(
+                    "RotateLeft",
+                    action="RotateLeft",
+                    degrees=act["degrees"],
+                    agentId=agent_id
                 )
             elif action_name == "RotateRight":
-                multi_agent_event = c.step(
-                    action="RotateRight", degrees=act["degrees"], agentId=agent_id
+                multi_agent_event = timed_controller_step(
+                    "RotateRight",
+                    action="RotateRight",
+                    degrees=act["degrees"],
+                    agentId=agent_id
                 )
 
             elif action_name in {
@@ -186,7 +242,7 @@ def exec_actions():
                     kwargs["moveMagnitude"] = 7
                 # Keep the original connector's forceAction behavior for parity.
                 kwargs["forceAction"] = True
-                multi_agent_event = c.step(**kwargs)
+                multi_agent_event = timed_controller_step(action_name, **kwargs)
 
                 agent_meta = multi_agent_event.events[agent_id].metadata
                 succeeded = bool(agent_meta.get("lastActionSuccess", False))
@@ -215,29 +271,35 @@ def exec_actions():
                     print("[SLICED TOMATO OBJECTS]", len(sliced))
 
             elif action_name == "Done":
-                multi_agent_event = c.step(action="Done")
+                multi_agent_event = timed_controller_step("Done", action="Done")
             else:
                 raise ValueError(f"Unsupported action: {action_name}")
 
-            # Save the actual post-action frames. The same event is used for
-            # all agents so each numbered frame represents one completed step.
+            # Save every N processed queue items; always preserve the Done state.
             if multi_agent_event is not None:
-                for i, event in enumerate(multi_agent_event.events):
-                    filename = os.path.join(
-                        SCRIPT_DIR, f"agent_{i+1}",
-                        f"img_{img_counter:05d}.png"
-                    )
-                    cv2.imwrite(filename, event.cv2img)
+                action_count += 1
+                should_save_frame = (
+                    action_count % IMAGE_SAVE_EVERY == 0
+                    or action_name == "Done"
+                )
 
-                frames = c.last_event.events[0].third_party_camera_frames
-                if frames:
-                    top_view_rgb = cv2.cvtColor(frames[-1], cv2.COLOR_BGR2RGB)
-                    filename = os.path.join(
-                        SCRIPT_DIR, "top_view", f"img_{img_counter:05d}.png"
-                    )
-                    cv2.imwrite(filename, top_view_rgb)
+                if should_save_frame:
+                    for i, event in enumerate(multi_agent_event.events):
+                        filename = os.path.join(
+                            SCRIPT_DIR, f"agent_{i+1}",
+                            f"img_{img_counter:05d}.png"
+                        )
+                        cv2.imwrite(filename, event.cv2img)
 
-                img_counter += 1
+                    frames = c.last_event.events[0].third_party_camera_frames
+                    if frames:
+                        top_view_rgb = cv2.cvtColor(frames[-1], cv2.COLOR_BGR2RGB)
+                        filename = os.path.join(
+                            SCRIPT_DIR, "top_view", f"img_{img_counter:05d}.png"
+                        )
+                        cv2.imwrite(filename, top_view_rgb)
+
+                    img_counter += 1
 
             act["_event"] = multi_agent_event
 
@@ -247,6 +309,18 @@ def exec_actions():
 
         finally:
             act["_done"].set()
+
+    print("\n========== CONTROLLER.STEP TIMING SUMMARY ==========")
+    for action_name, durations in sorted(STEP_TIME_STATS.items()):
+        total = sum(durations)
+        average = total / len(durations)
+        print(
+            f"[STEP SUMMARY] action={action_name}, count={len(durations)}, "
+            f"total={total:.4f}s, avg={average:.4f}s, "
+            f"max={max(durations):.4f}s"
+        )
+    print("====================================================\n")
+
 
 
 actions_thread = threading.Thread(
