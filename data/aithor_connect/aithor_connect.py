@@ -739,18 +739,49 @@ def CloseObject(robot, sw_obj):
     if recp_id is not None:
         recp_id = None
     
+# Set this to an exact AI2-THOR Vase objectId to force a particular instance.
+# Change the coordinates below if you want to test another Vase in the scene.
+VASE_OBJECT_ID = "Vase|-04.22|+00.70|-05.05"
+
+
 def BreakObject(robot, sw_obj):
     robot_name = robot['name']
     agent_id = int(robot_name[-1]) - 1
+
+    # If the plan asks for the generic name "Vase", use the exact ID above.
+    # Passing a full objectId directly to BreakObject also selects that exact instance.
+    if sw_obj == "Vase" and VASE_OBJECT_ID:
+        sw_obj = VASE_OBJECT_ID
     sw_obj_id = find_scene_object_id(sw_obj)
 
     # GoToObject is idempotent: if the plan already navigated to this object,
     # it verifies proximity and returns without repeating the full navigation.
     GoToObject(robot, sw_obj_id)
+
+    # Print a focused diagnostic immediately before submitting BreakObject.
+    scene_objects = get_scene_objects()
+    target = next(
+        (obj for obj in scene_objects if obj.get("objectId") == sw_obj_id),
+        None
+    )
+    agent_meta = c.last_event.events[agent_id].metadata
+    agent_position = agent_meta.get("agent", {}).get("position", {})
+    target_position = target.get("position", {}) if target else {}
+    print(
+        f"[BREAK PRE-ACTION] robot={robot_name}, agent_id={agent_id}, "
+        f"target_id={sw_obj_id}, "
+        f"target_type={target.get('objectType') if target else None}, "
+        f"target_position={target_position}, "
+        f"agent_position={agent_position}, "
+        f"visible={target.get('visible') if target else None}, "
+        f"distance={target.get('distance') if target else None}, "
+        f"isBroken={target.get('isBroken') if target else None}"
+    )
     print_object_information(
-        "OBJECT INFORMATION BEFORE BREAK",
+        "OBJECT INFORMATION IMMEDIATELY BEFORE BREAK",
         {"Vase", "Apple", "GoldenApple"}
     )
+
     submit_action({
         'action': 'BreakObject',
         'objectId': sw_obj_id,
