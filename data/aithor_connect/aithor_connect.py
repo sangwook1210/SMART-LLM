@@ -77,24 +77,33 @@ action_queue = []
 action_condition = threading.Condition()
 task_over = False
 recp_id = None
-pending_navigation_agents = set()
 
 
 def submit_action(action):
-    """Queue an action asynchronously (matching the original SMART-LLM API)."""
+    """Queue one simulator action and wait for its completed result."""
+    done = threading.Event()
     item = dict(action)
+    item["_done"] = done
+    item["_error"] = None
+
     with action_condition:
         if task_over:
             raise RuntimeError("Cannot submit an action after execution has stopped.")
         action_queue.append(item)
         action_condition.notify()
-    return item
 
+    if not done.wait(timeout=180):
+        raise TimeoutError(
+            f"Timed out waiting for action completion: "
+            f"{item.get('action')} (agent {item.get('agent_id')})"
+        )
 
-def navigation_pending(agent_id):
-    """Whether an ObjectNav request for this agent is queued or executing."""
-    with action_condition:
-        return agent_id in pending_navigation_agents
+    if item["_error"] is not None:
+        raise RuntimeError(
+            f"Action failed: {item.get('action')}: {item['_error']}"
+        ) from item["_error"]
+
+    return item.get("_event")
 
 
 # Diagnostics: measure every Controller.step() executed by the action worker.
@@ -303,10 +312,10 @@ def exec_actions():
             print(f"[ACTION ERROR] {act.get('action')}: {exc}")
 
         finally:
-            if act.get("action") == "ObjectNavExpertAction":
-                with action_condition:
-                    pending_navigation_agents.discard(act.get("agent_id"))
-                    action_condition.notify_all()
+            # Wake the plan thread that submitted this action, even if the
+            # controller step raised an exception.
+            if "_done" in act:
+                act["_done"].set()
 
     print("\n========== CONTROLLER.STEP TIMING SUMMARY ==========")
     for action_name, durations in sorted(STEP_TIME_STATS.items()):
@@ -413,26 +422,19 @@ def GoToObject(robots, dest_obj):
                     f"new_goal={crp[ia]}"
                 )
 
-            # Do not flood the queue when Controller.step is slow (e.g. Colab
-            # CPU/llvmpipe). Keep at most one navigation request per agent in
-            # flight. Different agents still enqueue independently.
-            if navigation_pending(agent_id):
-                time.sleep(0.1)
-                continue
-
-            with action_condition:
-                if agent_id not in pending_navigation_agents:
-                    pending_navigation_agents.add(agent_id)
-                    action_queue.append({
-                        'action': 'ObjectNavExpertAction',
-                        'position': {
-                            'x': crp[ia][0],
-                            'y': crp[ia][1],
-                            'z': crp[ia][2]
-                        },
-                        'agent_id': agent_id
-                    })
-                    action_condition.notify()
+            # Wait for this navigation step to finish before checking progress
+            # or deciding whether the target is blocked. Controller.step is
+            # serialized by the worker; plan threads still interleave requests
+            # from different agents through the shared FIFO queue.
+            submit_action({
+                'action': 'ObjectNavExpertAction',
+                'position': {
+                    'x': crp[ia][0],
+                    'y': crp[ia][1],
+                    'z': crp[ia][2]
+                },
+                'agent_id': agent_id
+            })
 
             navigation_steps += 1
             if navigation_steps >= max_navigation_steps:
