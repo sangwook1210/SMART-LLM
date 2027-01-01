@@ -1,15 +1,9 @@
+# Stop accepting new actions and let the executor finish any queued command.
+with action_condition:
+    task_over = True
+    action_condition.notify_all()
 
-for i in range(25):
-    action_queue.append({'action':'Done'})
-    action_queue.append({'action':'Done'})
-    action_queue.append({'action':'Done'})
-    time.sleep(0.1)
-
-task_over = True
-# time.sleep(5)
-# action_queue에 남은 명령까지 모두 처리할 때까지 대기
 actions_thread.join()
-
 
 if total_exec > 0:
     exec = float(success_exec) / float(total_exec)

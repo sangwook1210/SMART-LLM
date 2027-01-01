@@ -3,12 +3,38 @@
 total_exec = 0
 success_exec = 0
 
-c = Controller( height=500, width=500)
-c.reset("FloorPlan" + str(floor_no)) 
+c = Controller(
+    width=500,
+    height=500,
+    renderDepthImage=False,
+    renderNormalsImage=False,
+    renderInstanceSegmentation=False,
+    renderSemanticSegmentation=False
+)
+c.reset(
+    scene="FloorPlan" + str(floor_no),
+    width=500,
+    height=500,
+    renderDepthImage=False,
+    renderNormalsImage=False,
+    renderInstanceSegmentation=False,
+    renderSemanticSegmentation=False
+) 
 no_robot = len(robots)
 
 # initialize n agents into the scene
-multi_agent_event = c.step(dict(action='Initialize', agentMode="default", snapGrid=False, gridSize=0.5, rotateStepDegrees=20, visibilityDistance=100, fieldOfView=90, agentCount=no_robot))
+multi_agent_event = c.step(dict(
+    action='Initialize',
+    agentMode="default",
+    snapGrid=False,
+    gridSize=0.5,
+    rotateStepDegrees=20,
+    visibilityDistance=100,
+    fieldOfView=90,
+    agentCount=no_robot,
+    renderDepthImage=False,
+    renderInstanceSegmentation=False
+    ))
 
 # add a top view camera
 event = c.step(action="GetMapViewCameraProperties")
@@ -44,212 +70,190 @@ print("========================================\n")
 #c.step({"action":"InitialRandomSpawn", "excludedReceptacles":["Microwave", "Pan", "Chair", "Plate", "Fridge", "Cabinet", "Drawer", "GarbageCan"]})
 # c.step({"action":"InitialRandomSpawn", "excludedReceptacles":["Cabinet", "Drawer", "GarbageCan"]})
 
+# A single worker owns all Controller.step() calls. Plan functions submit one
+# action and wait for its result before reading the next simulator state.
 action_queue = []
-
+action_condition = threading.Condition()
 task_over = False
-
 recp_id = None
 
-for i in range (no_robot):
-    multi_agent_event = c.step(action="LookDown", degrees=35, agentId=i)
-    # c.step(action="LookUp", degrees=30, 'agent_id':i)
+
+def submit_action(action):
+    """Execute one simulator action and wait until its result is available."""
+    done = threading.Event()
+    item = dict(action)
+    item["_done"] = done
+    item["_error"] = None
+
+    with action_condition:
+        if task_over:
+            raise RuntimeError("Cannot submit an action after execution has stopped.")
+        action_queue.append(item)
+        action_condition.notify()
+
+    if not done.wait(timeout=180):
+        raise TimeoutError(
+            f"Timed out waiting for action completion: "
+            f"{item.get('action')} (agent {item.get('agent_id')})"
+        )
+
+    if item["_error"] is not None:
+        raise RuntimeError(
+            f"Action failed: {item.get('action')}: {item['_error']}"
+        ) from item["_error"]
+
+    return item.get("_event")
+
 
 def exec_actions():
     global total_exec, success_exec
-    # delete if current output already exist
+
+    # Recreate image folders for this run.
     cur_path = SCRIPT_DIR + "/*/"
-    for x in glob(cur_path, recursive = True):
-        shutil.rmtree (x)
-    
-    # create new folders to save the images from the agents
+    for folder in glob(cur_path, recursive=True):
+        shutil.rmtree(folder)
+
     for i in range(no_robot):
-        folder_name = "agent_" + str(i+1)
-        folder_path = SCRIPT_DIR + "/" + folder_name
-        if not os.path.exists(folder_path):
-            os.makedirs(folder_path)
-    
-    # create folder to store the top view images
-    folder_name = "top_view"
-    folder_path = SCRIPT_DIR+ "/" + folder_name
-    if not os.path.exists(folder_path):
-        os.makedirs(folder_path)
-    
+        os.makedirs(os.path.join(SCRIPT_DIR, f"agent_{i+1}"), exist_ok=True)
+    os.makedirs(os.path.join(SCRIPT_DIR, "top_view"), exist_ok=True)
+
     img_counter = 0
-    
-    while not task_over or len(action_queue) > 0:
-        if len(action_queue) > 0:
-            try:
-                act = action_queue[0]
-                if act['action'] == 'ObjectNavExpertAction':
-                    multi_agent_event = c.step(dict(action=act['action'], position=act['position'], agentId=act['agent_id']))
-                    next_action = multi_agent_event.metadata['actionReturn']
 
-                    if next_action != None:
-                        multi_agent_event = c.step(action=next_action, agentId=act['agent_id'], forceAction=True)
-                
-                elif act['action'] == 'MoveAhead':
-                    multi_agent_event = c.step(action="MoveAhead", agentId=act['agent_id'])
-                    
-                elif act['action'] == 'MoveBack':
-                    multi_agent_event = c.step(action="MoveBack", agentId=act['agent_id'])
-                        
-                elif act['action'] == 'RotateLeft':
-                    multi_agent_event = c.step(action="RotateLeft", degrees=act['degrees'], agentId=act['agent_id'])
-                    
-                elif act['action'] == 'RotateRight':
-                    multi_agent_event = c.step(action="RotateRight", degrees=act['degrees'], agentId=act['agent_id'])
-                    
-                elif act['action'] == 'PickupObject':
-                        total_exec += 1
+    while True:
+        with action_condition:
+            action_condition.wait_for(
+                lambda: len(action_queue) > 0 or task_over
+            )
+            if not action_queue and task_over:
+                break
+            act = action_queue.pop(0)
 
-                        multi_agent_event = c.step(
-                            action="PickupObject",
-                            objectId=act['objectId'],
-                            agentId=act['agent_id'],
-                            forceAction=True
-                        )
+        multi_agent_event = None
+        try:
+            action_name = act["action"]
+            agent_id = act.get("agent_id")
 
-                        agent_event = multi_agent_event.events[act['agent_id']]
-                        agent_meta = agent_event.metadata
+            if action_name == "ObjectNavExpertAction":
+                before = c.last_event.events[agent_id].metadata["agent"]["position"]
+                nav_event = c.step({
+                    "action": "ObjectNavExpertAction",
+                    "position": act["position"],
+                    "agentId": agent_id
+                })
+                next_action = nav_event.metadata.get("actionReturn")
 
-                        print("\n========== PICKUP RESULT ==========")
-                        print("Agent ID:", act['agent_id'])
-                        print("Target Object:", act['objectId'])
-                        print("Error:", agent_meta.get('errorMessage'))
-
-                        inventory = agent_meta.get(
-                            'inventoryObjects',
-                            agent_meta.get('agent', {}).get('inventoryObjects', [])
-                        )
-
-                        print("Inventory:", inventory)
-                        print("===================================\n")
-
-                        if agent_meta.get('errorMessage', "") != "":
-                            print(agent_meta['errorMessage'])
-                        else:
-                            success_exec += 1
- 
-                elif act['action'] == 'PutObject':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="PutObject", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
- 
-                elif act['action'] == 'ToggleObjectOn':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="ToggleObjectOn", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
-                
-                elif act['action'] == 'ToggleObjectOff':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="ToggleObjectOff", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
-                    
-                elif act['action'] == 'OpenObject':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="OpenObject", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
- 
-                    
-                elif act['action'] == 'CloseObject':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="CloseObject", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
-                        
-                elif act['action'] == 'SliceObject':
-                    
-                    total_exec += 1
-
+                if next_action is not None:
                     multi_agent_event = c.step(
-                        action="SliceObject",
-                        objectId=act['objectId'],
-                        agentId=act['agent_id'],
+                        action=next_action,
+                        agentId=agent_id,
                         forceAction=True
                     )
+                else:
+                    multi_agent_event = nav_event
 
-                    agent_event = multi_agent_event.events[act['agent_id']]
-                    agent_meta = agent_event.metadata
+                after = c.last_event.events[agent_id].metadata["agent"]["position"]
+                success = multi_agent_event.events[agent_id].metadata.get(
+                    "lastActionSuccess"
+                )
+                print(
+                    f"[NAV STEP] agent={agent_id}, next={next_action}, "
+                    f"success={success}, before={before}, after={after}"
+                )
 
-                    print("\n========== SLICE RESULT ==========")
-                    print("Agent ID:", act['agent_id'])
-                    print("Target Object:", act['objectId'])
-                    print("Error:", agent_meta.get('errorMessage'))
+            elif action_name == "MoveAhead":
+                multi_agent_event = c.step(action="MoveAhead", agentId=agent_id)
+            elif action_name == "MoveBack":
+                multi_agent_event = c.step(action="MoveBack", agentId=agent_id)
+            elif action_name == "RotateLeft":
+                multi_agent_event = c.step(
+                    action="RotateLeft", degrees=act["degrees"], agentId=agent_id
+                )
+            elif action_name == "RotateRight":
+                multi_agent_event = c.step(
+                    action="RotateRight", degrees=act["degrees"], agentId=agent_id
+                )
 
-                    target = next(
-                        (
-                            obj for obj in agent_meta['objects']
-                            if obj['objectId'] == act['objectId']
-                        ),
-                        None
+            elif action_name in {
+                "PickupObject", "PutObject", "ToggleObjectOn", "ToggleObjectOff",
+                "OpenObject", "CloseObject", "SliceObject", "BreakObject",
+                "CleanObject", "ThrowObject"
+            }:
+                total_exec += 1
+                kwargs = {"action": action_name, "agentId": agent_id}
+                if "objectId" in act:
+                    kwargs["objectId"] = act["objectId"]
+                if action_name == "ThrowObject":
+                    kwargs["moveMagnitude"] = 7
+                # Keep the original connector's forceAction behavior for parity.
+                kwargs["forceAction"] = True
+                multi_agent_event = c.step(**kwargs)
+
+                agent_meta = multi_agent_event.events[agent_id].metadata
+                succeeded = bool(agent_meta.get("lastActionSuccess", False))
+                if succeeded:
+                    success_exec += 1
+
+                print(
+                    f"[ACTION RESULT] action={action_name}, agent={agent_id}, "
+                    f"object={act.get('objectId')}, success={succeeded}, "
+                    f"error={agent_meta.get('errorMessage', '')}"
+                )
+
+                if action_name == "PickupObject":
+                    inventory = agent_meta.get(
+                        "inventoryObjects",
+                        agent_meta.get("agent", {}).get("inventoryObjects", [])
                     )
+                    print("[INVENTORY]", inventory)
 
-                    if target is not None:
-                        print("Object Type:", target['objectType'])
-                        print("isSliced:", target.get('isSliced'))
-                    else:
-                        print("Target object not found in metadata.")
+                if action_name == "SliceObject":
+                    sliced = [
+                        obj for obj in agent_meta.get("objects", [])
+                        if obj.get("objectType") == "Tomato"
+                        and obj.get("isSliced")
+                    ]
+                    print("[SLICED TOMATO OBJECTS]", len(sliced))
 
-                    print("==================================\n")
+            elif action_name == "Done":
+                multi_agent_event = c.step(action="Done")
+            else:
+                raise ValueError(f"Unsupported action: {action_name}")
 
-                    if agent_meta.get('errorMessage', "") != "":
-                        print(agent_meta['errorMessage'])
-                    else:
-                        success_exec += 1
-                        
-                elif act['action'] == 'ThrowObject':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="ThrowObject", moveMagnitude=7, agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
-                        
-                elif act['action'] == 'BreakObject':
-                    total_exec += 1
-                    multi_agent_event = c.step(action="BreakObject", objectId=act['objectId'], agentId=act['agent_id'], forceAction=True)
-                    if multi_agent_event.metadata['errorMessage'] != "":
-                        print (multi_agent_event.metadata['errorMessage'])
-                    else:
-                        success_exec += 1
- 
-                
-                elif act['action'] == 'Done':
-                    multi_agent_event = c.step(action="Done")
-                    
-                    
-            except Exception as e:
-                print (e)
-                
-            for i,e in enumerate(multi_agent_event.events):
-                # cv2.imshow('agent%s' % i, e.cv2img)
-                f_name = SCRIPT_DIR + "/agent_" + str(i+1) + "/img_" + str(img_counter).zfill(5) + ".png"
-                cv2.imwrite(f_name, e.cv2img)
-            top_view_rgb = cv2.cvtColor(c.last_event.events[0].third_party_camera_frames[-1], cv2.COLOR_BGR2RGB)
-            # cv2.imshow('Top View', top_view_rgb)
-            f_name = SCRIPT_DIR + "/top_view/img_" + str(img_counter).zfill(5) + ".png"
-            cv2.imwrite(f_name, top_view_rgb)
-            # if cv2.waitKey(25) & 0xFF == ord('q'):
-                # break
-            
-            img_counter += 1    
-            action_queue.pop(0)
-       
-actions_thread = threading.Thread(target=exec_actions)
+            # Save the actual post-action frames. The same event is used for
+            # all agents so each numbered frame represents one completed step.
+            if multi_agent_event is not None:
+                for i, event in enumerate(multi_agent_event.events):
+                    filename = os.path.join(
+                        SCRIPT_DIR, f"agent_{i+1}",
+                        f"img_{img_counter:05d}.png"
+                    )
+                    cv2.imwrite(filename, event.cv2img)
+
+                frames = c.last_event.events[0].third_party_camera_frames
+                if frames:
+                    top_view_rgb = cv2.cvtColor(frames[-1], cv2.COLOR_BGR2RGB)
+                    filename = os.path.join(
+                        SCRIPT_DIR, "top_view", f"img_{img_counter:05d}.png"
+                    )
+                    cv2.imwrite(filename, top_view_rgb)
+
+                img_counter += 1
+
+            act["_event"] = multi_agent_event
+
+        except Exception as exc:
+            act["_error"] = exc
+            print(f"[ACTION ERROR] {act.get('action')}: {exc}")
+
+        finally:
+            act["_done"].set()
+
+
+actions_thread = threading.Thread(
+    target=exec_actions,
+    name="AI2THOR-ActionExecutor",
+    daemon=False
+)
 actions_thread.start()
 
 def GoToObject(robots, dest_obj):
@@ -295,69 +299,109 @@ def GoToObject(robots, dest_obj):
     crp = closest_node(dest_obj_pos, reachable_positions, no_agents, clost_node_location)
     
     goal_thresh = 0.25
-    # at least one robot is far away from the goal
-    
-    while all(d > goal_thresh for d in dist_goals):
+    max_navigation_steps = 300
+    navigation_steps = 0
+
+    # Continue until every robot passed to this function is within threshold.
+    while any(d > goal_thresh for d in dist_goals):
         for ia, robot in enumerate(robots):
+            if dist_goals[ia] <= goal_thresh:
+                continue
+
             robot_name = robot['name']
             agent_id = int(robot_name[-1]) - 1
-            
-            # get the pose of robot        
+
+            # submit_action blocks until this exact simulator step completes.
             metadata = c.last_event.events[agent_id].metadata
-            location = {
-                "x": metadata["agent"]["position"]["x"],
-                "y": metadata["agent"]["position"]["y"],
-                "z": metadata["agent"]["position"]["z"],
-                "rotation": metadata["agent"]["rotation"]["y"],
-                "horizon": metadata["agent"]["cameraHorizon"]}
-            
-            prev_dist_goals[ia] = dist_goals[ia] # store the previous distance to goal
-            dist_goals[ia] = distance_pts([location['x'], location['y'], location['z']], crp[ia])
-            
-            dist_del = abs(dist_goals[ia] - prev_dist_goals[ia])
-            # print (ia, "Dist to Goal: ", dist_goals[ia], dist_del, clost_node_location[ia])
-            if dist_del < 0.2:
-                # robot did not move 
+            position = metadata["agent"]["position"]
+            location = [position["x"], position["y"], position["z"]]
+            prev_dist_goals[ia] = dist_goals[ia]
+            dist_goals[ia] = distance_pts(location, crp[ia])
+
+            if abs(dist_goals[ia] - prev_dist_goals[ia]) < 0.02:
                 count_since_update[ia] += 1
             else:
-                # robot moving 
                 count_since_update[ia] = 0
-                
-            if count_since_update[ia] < 8:
-                action_queue.append({'action':'ObjectNavExpertAction', 'position':dict(x=crp[ia][0], y=crp[ia][1], z=crp[ia][2]), 'agent_id':agent_id})
-            else:    
-                #updating goal
+
+            if count_since_update[ia] >= 8:
                 clost_node_location[ia] += 1
                 count_since_update[ia] = 0
-                crp = closest_node(dest_obj_pos, reachable_positions, no_agents, clost_node_location)
-    
-            time.sleep(0.5)
+                # closest_node uses ranked reachable positions; cap the offset
+                # to avoid indexing beyond the candidate list.
+                max_offset = max(0, len(reachable_positions) - (ia * 5) - 1)
+                clost_node_location[ia] = min(
+                    clost_node_location[ia], max_offset
+                )
+                crp = closest_node(
+                    dest_obj_pos, reachable_positions, no_agents,
+                    clost_node_location
+                )
+                print(
+                    f"[NAV RETARGET] robot={robot_name}, "
+                    f"new_goal={crp[ia]}"
+                )
 
-    # align the robot once goal is reached
-    # compute angle between robot heading and object
-    metadata = c.last_event.events[agent_id].metadata
-    robot_location = {
-        "x": metadata["agent"]["position"]["x"],
-        "y": metadata["agent"]["position"]["y"],
-        "z": metadata["agent"]["position"]["z"],
-        "rotation": metadata["agent"]["rotation"]["y"],
-        "horizon": metadata["agent"]["cameraHorizon"]}
-    
-    robot_object_vec = [dest_obj_pos[0] -robot_location['x'], dest_obj_pos[2]-robot_location['z']]
-    y_axis = [0, 1]
-    unit_y = y_axis / np.linalg.norm(y_axis)
-    unit_vector = robot_object_vec / np.linalg.norm(robot_object_vec)
-    
-    angle = math.atan2(np.linalg.det([unit_vector,unit_y]),np.dot(unit_vector,unit_y))
-    angle = 360*angle/(2*np.pi)
-    angle = (angle + 360) % 360
-    rot_angle = angle - robot_location['rotation']
-    
-    if rot_angle > 0:
-        action_queue.append({'action':'RotateRight', 'degrees':abs(rot_angle), 'agent_id':agent_id})
-    else:
-        action_queue.append({'action':'RotateLeft', 'degrees':abs(rot_angle), 'agent_id':agent_id})
-        
+            submit_action({
+                'action': 'ObjectNavExpertAction',
+                'position': {
+                    'x': crp[ia][0],
+                    'y': crp[ia][1],
+                    'z': crp[ia][2]
+                },
+                'agent_id': agent_id
+            })
+
+            navigation_steps += 1
+            if navigation_steps >= max_navigation_steps:
+                raise RuntimeError(
+                    f"Navigation exceeded {max_navigation_steps} steps "
+                    f"while approaching {dest_obj_id}. "
+                    f"Distances: {dist_goals}"
+                )
+
+    # Align each participating robot with the target after navigation.
+    for robot in robots:
+        agent_id = int(robot['name'][-1]) - 1
+        metadata = c.last_event.events[agent_id].metadata
+        robot_location = {
+            "x": metadata["agent"]["position"]["x"],
+            "y": metadata["agent"]["position"]["y"],
+            "z": metadata["agent"]["position"]["z"],
+            "rotation": metadata["agent"]["rotation"]["y"],
+            "horizon": metadata["agent"]["cameraHorizon"]
+        }
+
+        robot_object_vec = np.array([
+            dest_obj_pos[0] - robot_location['x'],
+            dest_obj_pos[2] - robot_location['z']
+        ], dtype=float)
+
+        if np.linalg.norm(robot_object_vec) > 1e-8:
+            y_axis = np.array([0.0, 1.0])
+            unit_y = y_axis / np.linalg.norm(y_axis)
+            unit_vector = robot_object_vec / np.linalg.norm(robot_object_vec)
+
+            angle = math.atan2(
+                np.linalg.det([unit_vector, unit_y]),
+                np.dot(unit_vector, unit_y)
+            )
+            angle = (360 * angle / (2 * np.pi) + 360) % 360
+            rot_angle = (angle - robot_location['rotation'] + 180) % 360 - 180
+
+            if abs(rot_angle) > 1.0:
+                if rot_angle > 0:
+                    submit_action({
+                        'action': 'RotateRight',
+                        'degrees': abs(rot_angle),
+                        'agent_id': agent_id
+                    })
+                else:
+                    submit_action({
+                        'action': 'RotateLeft',
+                        'degrees': abs(rot_angle),
+                        'agent_id': agent_id
+                    })
+
     print ("Reached: ", dest_obj)
     if dest_obj == "Cabinet" or dest_obj == "Fridge" or dest_obj == "CounterTop":
         recp_id = dest_obj_id
@@ -387,8 +431,7 @@ def PickupObject(robots, pick_obj):
         # GoToObject(robot, pick_obj_id)
         # time.sleep(1)
         print ("Picking Up ", pick_obj_id, dest_obj_center)
-        action_queue.append({'action':'PickupObject', 'objectId':pick_obj_id, 'agent_id':agent_id})
-        time.sleep(1)
+        submit_action({'action':'PickupObject', 'objectId':pick_obj_id, 'agent_id':agent_id})
     
 def PutObject(robot, put_obj, recp):
     robot_name = robot['name']
@@ -415,8 +458,7 @@ def PutObject(robot, put_obj, recp):
     #     recp_obj_id = recp_id
     # GoToObject(robot, recp_obj_id)
     # time.sleep(1)
-    action_queue.append({'action':'PutObject', 'objectId':recp_obj_id, 'agent_id':agent_id})
-    time.sleep(1)
+    submit_action({'action':'PutObject', 'objectId':recp_obj_id, 'agent_id':agent_id})
          
 def SwitchOn(robot, sw_obj):
     print ("Switching On: ", sw_obj)
@@ -432,8 +474,7 @@ def SwitchOn(robot, sw_obj):
                 sw_obj_id = obj
                 GoToObject(robot, sw_obj_id)
                 # time.sleep(1)
-                action_queue.append({'action':'ToggleObjectOn', 'objectId':sw_obj_id, 'agent_id':agent_id})
-                time.sleep(0.1)
+                submit_action({'action':'ToggleObjectOn', 'objectId':sw_obj_id, 'agent_id':agent_id})
     
     # all objects apart from Stove Burner
     else:
@@ -443,9 +484,8 @@ def SwitchOn(robot, sw_obj):
                 sw_obj_id = obj
                 break # find the first instance
         GoToObject(robot, sw_obj_id)
-        time.sleep(1)
-        action_queue.append({'action':'ToggleObjectOn', 'objectId':sw_obj_id, 'agent_id':agent_id})
-        time.sleep(1)            
+        submit_action({'action':'ToggleObjectOn', 'objectId':sw_obj_id, 'agent_id':agent_id})
+
         
 def SwitchOff(robot, sw_obj):
     print ("Switching Off: ", sw_obj)
@@ -459,8 +499,7 @@ def SwitchOff(robot, sw_obj):
             match = re.match(sw_obj, obj)
             if match is not None:
                 sw_obj_id = obj
-                action_queue.append({'action':'ToggleObjectOff', 'objectId':sw_obj_id, 'agent_id':agent_id})
-                time.sleep(0.1)
+                submit_action({'action':'ToggleObjectOff', 'objectId':sw_obj_id, 'agent_id':agent_id})
     
     # all objects apart from Stove Burner
     else:
@@ -470,9 +509,8 @@ def SwitchOff(robot, sw_obj):
                 sw_obj_id = obj
                 break # find the first instance
         GoToObject(robot, sw_obj_id)
-        time.sleep(1)
-        action_queue.append({'action':'ToggleObjectOff', 'objectId':sw_obj_id, 'agent_id':agent_id})
-        time.sleep(1)      
+        submit_action({'action':'ToggleObjectOff', 'objectId':sw_obj_id, 'agent_id':agent_id})
+
     
 def OpenObject(robot, sw_obj):
     robot_name = robot['name']
@@ -490,9 +528,7 @@ def OpenObject(robot, sw_obj):
         sw_obj_id = recp_id
     
     GoToObject(robot, sw_obj_id)
-    time.sleep(1)
-    action_queue.append({'action':'OpenObject', 'objectId':sw_obj_id, 'agent_id':agent_id})
-    time.sleep(1)
+    submit_action({'action':'OpenObject', 'objectId':sw_obj_id, 'agent_id':agent_id})
     
 def CloseObject(robot, sw_obj):
     robot_name = robot['name']
@@ -510,13 +546,11 @@ def CloseObject(robot, sw_obj):
         sw_obj_id = recp_id
         
     GoToObject(robot, sw_obj_id)
-    time.sleep(1)
     
-    action_queue.append({'action':'CloseObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
+    submit_action({'action':'CloseObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
     
     if recp_id is not None:
         recp_id = None
-    time.sleep(1)
     
 def BreakObject(robot, sw_obj):
     robot_name = robot['name']
@@ -529,9 +563,7 @@ def BreakObject(robot, sw_obj):
             sw_obj_id = obj
             break # find the first instance
     GoToObject(robot, sw_obj_id)
-    time.sleep(1)
-    action_queue.append({'action':'BreakObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
-    time.sleep(1)
+    submit_action({'action':'BreakObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
     
 def SliceObject(robot, sw_obj):
     print ("Slicing: ", sw_obj)
@@ -545,9 +577,7 @@ def SliceObject(robot, sw_obj):
             sw_obj_id = obj
             break # find the first instance
     GoToObject(robot, sw_obj_id)
-    time.sleep(1)
-    action_queue.append({'action':'SliceObject', 'objectId':sw_obj_id, 'agent_id':agent_id})      
-    time.sleep(1)
+    submit_action({'action':'SliceObject', 'objectId':sw_obj_id, 'agent_id':agent_id})      
     
 def CleanObject(robot, sw_obj):
     robot_name = robot['name']
@@ -560,9 +590,7 @@ def CleanObject(robot, sw_obj):
             sw_obj_id = obj
             break # find the first instance
     GoToObject(robot, sw_obj_id)
-    time.sleep(1)
-    action_queue.append({'action':'CleanObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
-    time.sleep(1)
+    submit_action({'action':'CleanObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
     
 def ThrowObject(robot, sw_obj):
     robot_name = robot['name']
@@ -575,5 +603,5 @@ def ThrowObject(robot, sw_obj):
             sw_obj_id = obj
             break # find the first instance
     
-    action_queue.append({'action':'ThrowObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
+    submit_action({'action':'ThrowObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
     time.sleep(1)
