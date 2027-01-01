@@ -98,9 +98,14 @@ if __name__ == "__main__":
     max_trans_cnt_tasks = []  
     with open (f"./data/{args.test_set}/FloorPlan{args.floor_plan}.json", "r") as f:
         for line in f.readlines():
+            data = json.loads(line)
+
             test_tasks.append(list(json.loads(line).values())[0])
             robots_test_tasks.append(list(json.loads(line).values())[1])
-            gt_test_tasks.append(list(json.loads(line).values())[2])
+            if len(data) > 2:
+                gt_test_tasks.append(list(data.values())[2])
+            else:
+                gt_test_tasks.append([])
             trans_cnt_tasks.append(list(json.loads(line).values())[3])
             max_trans_cnt_tasks.append(list(json.loads(line).values())[4])
 
