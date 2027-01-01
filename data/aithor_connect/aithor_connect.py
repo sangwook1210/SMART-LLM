@@ -165,7 +165,7 @@ def timed_controller_step(action_name, **kwargs):
         for i, agent_event in enumerate(event.events):
             folder = os.path.join(SCRIPT_DIR, f"agent_{i+1}")
             os.makedirs(folder, exist_ok=True)
-            filename = os.path.join(folder, f"img_{FRAME_COUNTER:06d}.png")
+            filename = os.path.join(folder, f"img_{FRAME_COUNTER:05d}.png")
             cv2.imwrite(filename, agent_event.cv2img)
 
         try:
@@ -174,7 +174,7 @@ def timed_controller_step(action_name, **kwargs):
                 top_view = cv2.cvtColor(frames[-1], cv2.COLOR_BGR2RGB)
                 folder = os.path.join(SCRIPT_DIR, "top_view")
                 os.makedirs(folder, exist_ok=True)
-                filename = os.path.join(folder, f"img_{FRAME_COUNTER:06d}.png")
+                filename = os.path.join(folder, f"img_{FRAME_COUNTER:05d}.png")
                 cv2.imwrite(filename, top_view)
         except (AttributeError, IndexError, TypeError):
             pass
