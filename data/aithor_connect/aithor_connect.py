@@ -1,11 +1,16 @@
 
 
+# Match the original SMART-LLM rendering resolution.
+# Resolution changes image sampling/detail, not the agent's physical field of view.
+RENDER_WIDTH = 1000
+RENDER_HEIGHT = 1000
+
 total_exec = 0
 success_exec = 0
 
 c = Controller(
-    width=500,
-    height=500,
+    width=RENDER_WIDTH,
+    height=RENDER_HEIGHT,
     renderDepthImage=False,
     renderNormalsImage=False,
     renderInstanceSegmentation=False,
@@ -13,8 +18,8 @@ c = Controller(
 )
 c.reset(
     scene="FloorPlan" + str(floor_no),
-    width=500,
-    height=500,
+    width=RENDER_WIDTH,
+    height=RENDER_HEIGHT,
     renderDepthImage=False,
     renderNormalsImage=False,
     renderInstanceSegmentation=False,
@@ -124,8 +129,10 @@ def submit_action(action):
 
 
 # Diagnostics: measure every Controller.step() executed by the action worker.
-# Images are saved once per N processed action-queue items (not per internal c.step).
+# Ordinary navigation frames are sampled; important state-changing interactions
+# are always captured immediately after completion.
 IMAGE_SAVE_EVERY = 3
+CAPTURE_AFTER_ACTIONS = {"BreakObject", "ToggleObjectOn", "ToggleObjectOff", "Done"}
 STEP_TIME_STATS = {}
 
 
@@ -348,7 +355,7 @@ def exec_actions():
                 action_count += 1
                 should_save_frame = (
                     action_count % IMAGE_SAVE_EVERY == 0
-                    or action_name == "Done"
+                    or action_name in CAPTURE_AFTER_ACTIONS
                 )
 
                 if should_save_frame:
@@ -366,6 +373,13 @@ def exec_actions():
                             SCRIPT_DIR, "top_view", f"img_{img_counter:05d}.png"
                         )
                         cv2.imwrite(filename, top_view_rgb)
+
+                    if action_name in CAPTURE_AFTER_ACTIONS:
+                        print(
+                            f"[FRAME CAPTURED] action={action_name}, "
+                            f"frame_index={img_counter}, "
+                            f"reason=immediate_post_action"
+                        )
 
                     img_counter += 1
 
