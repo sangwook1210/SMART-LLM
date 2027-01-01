@@ -1,4 +1,17 @@
-# Stop accepting new actions and let the executor finish any queued command.
+# Generated SMART-LLM plans may start independent subtask threads. Wait for
+# those producer threads first; otherwise the executor could stop while a
+# robot is still navigating or before a later action is submitted.
+current_thread = threading.current_thread()
+for plan_thread in threading.enumerate():
+    if plan_thread is current_thread or plan_thread is actions_thread:
+        continue
+    if plan_thread.is_alive():
+        print(f"[SHUTDOWN] Waiting for plan thread: {plan_thread.name}")
+        plan_thread.join()
+
+# No plan thread can enqueue more work now. The executor drains the remaining
+# queue before exiting because exec_actions() exits only when both the queue
+# is empty and task_over is True.
 with action_condition:
     task_over = True
     action_condition.notify_all()

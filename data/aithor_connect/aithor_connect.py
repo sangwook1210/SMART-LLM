@@ -70,39 +70,31 @@ print("========================================\n")
 #c.step({"action":"InitialRandomSpawn", "excludedReceptacles":["Microwave", "Pan", "Chair", "Plate", "Fridge", "Cabinet", "Drawer", "GarbageCan"]})
 # c.step({"action":"InitialRandomSpawn", "excludedReceptacles":["Cabinet", "Drawer", "GarbageCan"]})
 
-# A single worker owns all Controller.step() calls. Plan functions submit one
-# action and wait for its result before reading the next simulator state.
+# A single worker owns all Controller.step() calls, as required by AI2-THOR.
+# Plan threads enqueue commands without waiting. The worker serializes simulator
+# steps, while commands from different agent IDs can interleave in one scene.
 action_queue = []
 action_condition = threading.Condition()
 task_over = False
 recp_id = None
+pending_navigation_agents = set()
 
 
 def submit_action(action):
-    """Execute one simulator action and wait until its result is available."""
-    done = threading.Event()
+    """Queue an action asynchronously (matching the original SMART-LLM API)."""
     item = dict(action)
-    item["_done"] = done
-    item["_error"] = None
-
     with action_condition:
         if task_over:
             raise RuntimeError("Cannot submit an action after execution has stopped.")
         action_queue.append(item)
         action_condition.notify()
+    return item
 
-    if not done.wait(timeout=180):
-        raise TimeoutError(
-            f"Timed out waiting for action completion: "
-            f"{item.get('action')} (agent {item.get('agent_id')})"
-        )
 
-    if item["_error"] is not None:
-        raise RuntimeError(
-            f"Action failed: {item.get('action')}: {item['_error']}"
-        ) from item["_error"]
-
-    return item.get("_event")
+def navigation_pending(agent_id):
+    """Whether an ObjectNav request for this agent is queued or executing."""
+    with action_condition:
+        return agent_id in pending_navigation_agents
 
 
 # Diagnostics: measure every Controller.step() executed by the action worker.
@@ -189,7 +181,10 @@ def exec_actions():
                     position=act["position"],
                     agentId=agent_id
                 )
-                next_action = nav_event.metadata.get("actionReturn")
+                # MultiAgentEvent.metadata generally exposes the primary
+                # event; read the action return from the requested agent.
+                agent_event = nav_event.events[agent_id]
+                next_action = agent_event.metadata.get("actionReturn")
 
                 if next_action is not None:
                     multi_agent_event = timed_controller_step(
@@ -308,7 +303,10 @@ def exec_actions():
             print(f"[ACTION ERROR] {act.get('action')}: {exc}")
 
         finally:
-            act["_done"].set()
+            if act.get("action") == "ObjectNavExpertAction":
+                with action_condition:
+                    pending_navigation_agents.discard(act.get("agent_id"))
+                    action_condition.notify_all()
 
     print("\n========== CONTROLLER.STEP TIMING SUMMARY ==========")
     for action_name, durations in sorted(STEP_TIME_STATS.items()):
@@ -385,7 +383,7 @@ def GoToObject(robots, dest_obj):
             robot_name = robot['name']
             agent_id = int(robot_name[-1]) - 1
 
-            # submit_action blocks until this exact simulator step completes.
+            # Read the latest state published by the single Controller worker.
             metadata = c.last_event.events[agent_id].metadata
             position = metadata["agent"]["position"]
             location = [position["x"], position["y"], position["z"]]
@@ -415,15 +413,26 @@ def GoToObject(robots, dest_obj):
                     f"new_goal={crp[ia]}"
                 )
 
-            submit_action({
-                'action': 'ObjectNavExpertAction',
-                'position': {
-                    'x': crp[ia][0],
-                    'y': crp[ia][1],
-                    'z': crp[ia][2]
-                },
-                'agent_id': agent_id
-            })
+            # Do not flood the queue when Controller.step is slow (e.g. Colab
+            # CPU/llvmpipe). Keep at most one navigation request per agent in
+            # flight. Different agents still enqueue independently.
+            if navigation_pending(agent_id):
+                time.sleep(0.1)
+                continue
+
+            with action_condition:
+                if agent_id not in pending_navigation_agents:
+                    pending_navigation_agents.add(agent_id)
+                    action_queue.append({
+                        'action': 'ObjectNavExpertAction',
+                        'position': {
+                            'x': crp[ia][0],
+                            'y': crp[ia][1],
+                            'z': crp[ia][2]
+                        },
+                        'agent_id': agent_id
+                    })
+                    action_condition.notify()
 
             navigation_steps += 1
             if navigation_steps >= max_navigation_steps:

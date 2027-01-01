@@ -252,6 +252,20 @@ if __name__ == "__main__":
                         "6. Generate executable Python code only."
                         "Do NOT include explanations, Markdown code fences,"
                         "or any text outside the Python code."
+
+                        "7. Preserve the execution order and dependencies stated"
+                        "in the task-allocation solution."
+
+                        "8. If the allocation solution identifies independent"
+                        "subtasks that can run in parallel, execute them using"
+                        "separate threading.Thread instances. Start all independent"
+                        "threads before joining them. Do not serialize independent"
+                        "subtasks into one sequential function."
+
+                        "9. If a subtask depends on another subtask, preserve that"
+                        "dependency and execute it only after its prerequisite"
+                        "has completed. Use thread.join() when a later step must"
+                        "wait for a parallel subtask."
                     )
                 },
                 {
