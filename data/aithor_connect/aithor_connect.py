@@ -51,19 +51,36 @@ for i in range (no_robot):
     
 objs = list([obj["objectId"] for obj in c.last_event.metadata["objects"]])
 
-print("\n========== OBJECT INFORMATION ==========")
+def get_scene_objects(event=None):
+    """Return scene object metadata from a multi-agent event."""
+    event = event or c.last_event
+    try:
+        return event.events[0].metadata.get("objects", [])
+    except (AttributeError, IndexError, TypeError):
+        return event.metadata.get("objects", [])
 
-for obj in c.last_event.metadata["objects"]:
-    if obj["objectType"] in ["Knife", "Tomato", "Apple"]:
+
+def print_object_information(title="OBJECT INFORMATION", object_types=None):
+    """Print useful object states; object_types=None prints every scene object."""
+    print(f"\\n========== {title} ==========")
+    for obj in get_scene_objects():
+        if object_types is not None and obj.get("objectType") not in object_types:
+            continue
         print(
-            "Type:", obj["objectType"],
-            "| ID:", obj["objectId"],
-            "| Position:", obj["position"],
+            "Type:", obj.get("objectType"),
+            "| ID:", obj.get("objectId"),
+            "| Position:", obj.get("position"),
+            "| isBroken:", obj.get("isBroken"),
+            "| isToggled:", obj.get("isToggled"),
             "| isPickedUp:", obj.get("isPickedUp"),
-            "| isSliced:", obj.get("isSliced")
+            "| isSliced:", obj.get("isSliced"),
+            "| isOpen:", obj.get("isOpen"),
+            "| isDirty:", obj.get("isDirty")
         )
+    print("========================================\\n")
 
-print("========================================\n")
+
+print_object_information()
 # print (objs)
     
 # x = c.step(dict(action="RemoveFromScene", objectId='Lettuce|+01.11|+00.83|-01.43'))
@@ -196,11 +213,13 @@ def exec_actions():
                 next_action = agent_event.metadata.get("actionReturn")
 
                 if next_action is not None:
+                    # Execute the expert's primitive action normally.
+                    # forceAction=True bypasses collision/interaction checks and
+                    # can make navigation appear successful without valid contact.
                     multi_agent_event = timed_controller_step(
                         next_action,
                         action=next_action,
-                        agentId=agent_id,
-                        forceAction=True
+                        agentId=agent_id
                     )
                 else:
                     multi_agent_event = nav_event
@@ -244,8 +263,8 @@ def exec_actions():
                     kwargs["objectId"] = act["objectId"]
                 if action_name == "ThrowObject":
                     kwargs["moveMagnitude"] = 7
-                # Keep the original connector's forceAction behavior for parity.
-                kwargs["forceAction"] = True
+                # Do not bypass AI2-THOR's distance/visibility checks.
+                # A successful action should represent a physically valid interaction.
                 multi_agent_event = timed_controller_step(action_name, **kwargs)
 
                 agent_meta = multi_agent_event.events[agent_id].metadata
@@ -273,6 +292,51 @@ def exec_actions():
                         and obj.get("isSliced")
                     ]
                     print("[SLICED TOMATO OBJECTS]", len(sliced))
+
+                if action_name == "BreakObject":
+                    target_id = act.get("objectId")
+                    scene_objects = get_scene_objects(multi_agent_event)
+                    target = next(
+                        (obj for obj in scene_objects
+                         if obj.get("objectId") == target_id),
+                        None
+                    )
+                    golden_apples = [
+                        obj for obj in scene_objects
+                        if obj.get("objectType") == "Apple"
+                        or "GoldenApple" in obj.get("objectType", "")
+                        or "GoldenApple" in obj.get("objectId", "")
+                    ]
+                    print(
+                        "[BREAK VERIFY] target_id=", target_id,
+                        "| target_type=", target.get("objectType") if target else None,
+                        "| target_isBroken=", target.get("isBroken") if target else None
+                    )
+                    for apple in golden_apples:
+                        print(
+                            "[GOLDEN APPLE STATE]",
+                            apple.get("objectId"),
+                            "| isBroken=", apple.get("isBroken"),
+                            "| position=", apple.get("position")
+                        )
+                    print_object_information(
+                        "OBJECT INFORMATION AFTER BREAK",
+                        {"Vase", "Apple", "GoldenApple"}
+                    )
+
+                if action_name == "ToggleObjectOn":
+                    target_id = act.get("objectId")
+                    scene_objects = get_scene_objects(multi_agent_event)
+                    target = next(
+                        (obj for obj in scene_objects
+                         if obj.get("objectId") == target_id),
+                        None
+                    )
+                    print(
+                        "[TOGGLE VERIFY] target_id=", target_id,
+                        "| target_type=", target.get("objectType") if target else None,
+                        "| isToggled=", target.get("isToggled") if target else None
+                    )
 
             elif action_name == "Done":
                 multi_agent_event = timed_controller_step("Done", action="Done")
@@ -371,16 +435,32 @@ def GoToObject(robots, dest_obj):
                     break # find the first instance
         
     print ("Going to ", dest_obj_id, dest_obj_center)
-        
-    dest_obj_pos = [dest_obj_center['x'], dest_obj_center['y'], dest_obj_center['z']] 
-    
+
+    dest_obj_pos = [dest_obj_center['x'], dest_obj_center['y'], dest_obj_center['z']]
+
+    # Avoid repeating navigation when generated code already called GoToObject
+    # immediately before a skill wrapper such as BreakObject or SwitchOn.
+    all_near = True
+    for robot in robots:
+        agent_id = int(robot['name'][-1]) - 1
+        agent_pos = c.last_event.events[agent_id].metadata["agent"]["position"]
+        if distance_pts(
+            [agent_pos["x"], agent_pos["y"], agent_pos["z"]],
+            dest_obj_pos
+        ) > 1.0:
+            all_near = False
+            break
+    if all_near:
+        print(f"[NAV SKIP] already near {dest_obj_id}")
+        return
+
     # closest reachable position for each robot
     # all robots cannot reach the same spot 
     # differt close points needs to be found for each robot
     crp = closest_node(dest_obj_pos, reachable_positions, no_agents, clost_node_location)
     
     goal_thresh = 0.25
-    max_navigation_steps = 300
+    max_navigation_steps = 80
     navigation_steps = 0
 
     # Continue until every robot passed to this function is within threshold.
@@ -419,7 +499,10 @@ def GoToObject(robots, dest_obj):
                 )
                 print(
                     f"[NAV RETARGET] robot={robot_name}, "
-                    f"new_goal={crp[ia]}"
+                    f"agent_id={agent_id}, "
+                    f"current_position={location}, "
+                    f"new_goal={crp[ia]}, "
+                    f"distance_to_goal={dist_goals[ia]:.3f}"
                 )
 
             # Wait for this navigation step to finish before checking progress
@@ -545,6 +628,29 @@ def PutObject(robot, put_obj, recp):
     # time.sleep(1)
     submit_action({'action':'PutObject', 'objectId':recp_obj_id, 'agent_id':agent_id})
          
+def find_scene_object_id(object_type_or_id):
+    """Resolve an exact objectId or the first object of the requested objectType."""
+    scene_objects = get_scene_objects()
+    # An exact objectId is always preferred.
+    for obj in scene_objects:
+        if obj.get("objectId") == object_type_or_id:
+            return obj["objectId"]
+    # Match objectType exactly (not a loose regex prefix).
+    matches = [
+        obj for obj in scene_objects
+        if obj.get("objectType") == object_type_or_id
+    ]
+    if not matches:
+        # Backward-compatible fallback for callers that pass a regex/prefix.
+        matches = [
+            obj for obj in scene_objects
+            if re.match(str(object_type_or_id), obj.get("objectId", ""))
+        ]
+    if not matches:
+        raise ValueError(f"Object not found in scene: {object_type_or_id}")
+    return matches[0]["objectId"]
+
+
 def SwitchOn(robot, sw_obj):
     print ("Switching On: ", sw_obj)
     robot_name = robot['name']
@@ -563,11 +669,7 @@ def SwitchOn(robot, sw_obj):
     
     # all objects apart from Stove Burner
     else:
-        for obj in objs:
-            match = re.match(sw_obj, obj)
-            if match is not None:
-                sw_obj_id = obj
-                break # find the first instance
+        sw_obj_id = find_scene_object_id(sw_obj)
         GoToObject(robot, sw_obj_id)
         submit_action({'action':'ToggleObjectOn', 'objectId':sw_obj_id, 'agent_id':agent_id})
 
@@ -640,16 +742,22 @@ def CloseObject(robot, sw_obj):
 def BreakObject(robot, sw_obj):
     robot_name = robot['name']
     agent_id = int(robot_name[-1]) - 1
-    objs = list(set([obj["objectId"] for obj in c.last_event.metadata["objects"]]))
-    
-    for obj in objs:
-        match = re.match(sw_obj, obj)
-        if match is not None:
-            sw_obj_id = obj
-            break # find the first instance
+    sw_obj_id = find_scene_object_id(sw_obj)
+
+    # GoToObject is idempotent: if the plan already navigated to this object,
+    # it verifies proximity and returns without repeating the full navigation.
     GoToObject(robot, sw_obj_id)
-    submit_action({'action':'BreakObject', 'objectId':sw_obj_id, 'agent_id':agent_id}) 
-    
+    print_object_information(
+        "OBJECT INFORMATION BEFORE BREAK",
+        {"Vase", "Apple", "GoldenApple"}
+    )
+    submit_action({
+        'action': 'BreakObject',
+        'objectId': sw_obj_id,
+        'agent_id': agent_id
+    })
+
+
 def SliceObject(robot, sw_obj):
     print ("Slicing: ", sw_obj)
     robot_name = robot['name']

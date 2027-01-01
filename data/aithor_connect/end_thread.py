@@ -24,6 +24,8 @@ else:
     exec = 0.0
     print("WARNING: No executable actions were recorded.")
 
+# Final scene-state diagnostics (includes Vase/Apple and TV states).
+print_object_information("FINAL OBJECT INFORMATION")
 print (ground_truth)
 objs = list([obj for obj in c.last_event.metadata["objects"]])
 
