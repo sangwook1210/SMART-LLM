@@ -1,9 +1,9 @@
 
 
-# Match the original SMART-LLM rendering resolution.
+# Use the original 500x500 rendering resolution for faster simulation and video processing.
 # Resolution changes image sampling/detail, not the agent's physical field of view.
-RENDER_WIDTH = 1000
-RENDER_HEIGHT = 1000
+RENDER_WIDTH = 500
+RENDER_HEIGHT = 500
 
 total_exec = 0
 success_exec = 0
