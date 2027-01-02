@@ -108,20 +108,6 @@ for light_switch in light_switches:
             "error =", event.metadata.get("errorMessage")
         )
 
-blinds_objects = [
-    obj for obj in c.last_event.metadata["objects"]
-    if obj.get("objectType") == "Blinds"
-]
-for blinds in blinds_objects:
-    print({
-        "objectId": blinds.get("objectId"),
-        "openable": blinds.get("openable"),
-        "isOpen": blinds.get("isOpen"),
-        "openness": blinds.get("openness"),
-        "visible": blinds.get("visible")
-    })
-
-
 # Verify
 for obj in c.last_event.metadata["objects"]:
     if obj.get("objectType") == "LightSwitch":
@@ -129,6 +115,43 @@ for obj in c.last_event.metadata["objects"]:
             "[VERIFY]",
             obj["objectId"],
             "isToggled =", obj.get("isToggled")
+        )
+
+# Find Blinds objects
+blinds_objects = [
+    obj for obj in c.last_event.metadata["objects"]
+    if obj.get("objectType") == "Blinds"
+]
+
+# Set initial state to OPEN
+for blinds in blinds_objects:
+    if not blinds.get("isOpen", False):
+        if not blinds.get("openable", False):
+            print("[SKIP] Object is not openable:", blinds["objectId"])
+            continue
+
+        event = c.step({
+            "action": "OpenObject",
+            "objectId": blinds["objectId"],
+            "openness": 1.0,
+            "forceAction": True,
+            "agentId": 0
+        })
+
+        print(
+            "[INITIALIZATION]",
+            "success =", event.metadata.get("lastActionSuccess"),
+            "error =", event.metadata.get("errorMessage")
+        )
+
+# Verify
+for obj in c.last_event.metadata["objects"]:
+    if obj.get("objectType") == "Blinds":
+        print(
+            "[VERIFY]",
+            obj["objectId"],
+            "isOpen =", obj.get("isOpen"),
+            "openness =", obj.get("openness")
         )
 
 print_object_information()
