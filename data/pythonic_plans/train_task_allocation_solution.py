@@ -130,4 +130,39 @@ objects = [{'name': 'SaltShaker', 'mass': 1.0}, {'name': 'SoapBottle', 'mass': 5
 # Analyze the mass required for each object being PickedUp by the 'PickupObject' skill, and the mass capacity each robot possesses. In this scenario, we have two main subtasks: 'Throw the Fork in the trash' and 'Throw the Spoon in the trash'.
 # For the 'Throw the Fork in the trash' subtask, mass of the Fork is 4.8. Hence the subtask can be performed by any robot with mass capacity greater than or equal to 4.8. However, no individual robot has mass capacity of 4.8. This is a mass gap that needs to be addressed. Form a team of robots. The combined mass capacity of the team must be greater than or equal to 4.8. Team of Robots 1 and 2 have the mass capacity required.
 # For the 'Throw the Spoon in the trash' subtask, mass of the Spoon is 2.0. Hence the subtask can be performed by any robot with mass capacity greater than or equal to 2.0. In this case, Robots 3 has a mass capacity = 2.0.
-# Teams are required since SubTasks can't be performed with individual robots as explained above. The 'Throw the Fork in the trash' subtask is assigned to team of Robots 1 and 2. The 'Throw the Spoon in the trash' subtask is assigned to Robots 3. 
+# Teams are required since SubTasks can't be performed with individual robots as explained above. The 'Throw the Fork in the trash' subtask is assigned to team of Robots 1 and 2. The 'Throw the Spoon in the trash' subtask is assigned to Robots 3.
+
+
+# ============================================================
+# IMPORTANT: Robot skill feasibility validation rules
+# ============================================================
+# 1. Before assigning robots to subtasks, verify that at least
+#    one available robot has all required skills for each subtask.
+#
+# 2. A robot may be assigned to a subtask only if its `skills`
+#    list contains every skill required by that subtask.
+#
+# 3. If no individual robot has all required skills, determine
+#    whether a team of robots can collectively provide the
+#    required skills, following the existing team-allocation rules.
+#
+# 4. Do not assign a subtask to a robot that lacks a required skill.
+#    Do not assume that a robot can perform an action merely because
+#    another robot in the team has that skill, unless the generated
+#    execution plan explicitly assigns that action to the capable robot.
+#
+# 5. If neither an individual robot nor a valid robot team can
+#    perform a subtask, explicitly identify that subtask as infeasible.
+#    State which required skill is unavailable.
+#
+# 6. Do not silently remove, skip, or replace a subtask from the
+#    original decomposed plan. If a subtask is infeasible, report it
+#    as infeasible rather than generating a plan that omits it.
+#
+# 7. Preserve the dependencies and execution order specified in the
+#    decomposed plan. Assign robots so that sequential and parallel
+#    execution constraints are respected.
+#
+# 8. Before producing the final allocation, verify that every action
+#    in the decomposed plan is assigned to a robot that can perform it,
+#    and that all required subtasks are covered.

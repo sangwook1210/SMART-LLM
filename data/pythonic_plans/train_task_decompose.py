@@ -379,3 +379,47 @@ def put_apple_in_fridge():
 put_apple_in_fridge()
 
 # Task put apple in the fridge is done
+
+
+# ============================================================
+# IMPORTANT: Environment-aware task decomposition rules
+# ============================================================
+# 1. Ground all actions in the available environment objects.
+#    Use only objects that exist in the provided `objects` list.
+#    Do not invent objects or substitute an object with another
+#    object merely because they have similar functions.
+#
+# 2. Interpret task descriptions according to the actual goal.
+#    Map natural-language requirements (for example, "well-lit room",
+#    "dark room", or "turn on the lights") to the appropriate
+#    available object and action in the environment.
+#
+# 3. When the task requires a well-lit room:
+#    If `LightSwitch` exists in the available objects list and the
+#    task does not explicitly request a different light source,
+#    use GoToObject('LightSwitch') followed by
+#    SwitchOn('LightSwitch') to satisfy the lighting requirement.
+#    Do not substitute `DeskLamp` or another light source unless
+#    the task explicitly requests that object or the environment's
+#    goal specification requires it.
+#
+# 4. Do not add unnecessary actions.
+#    Include only actions that are required to achieve the task.
+#    Do not use PickupObject when the target object can be
+#    manipulated directly without being picked up.
+#
+# 5. Ensure that every action contributes to the final goal.
+#    The generated plan must satisfy every condition described
+#    in the task. Do not replace an explicitly required object
+#    or state with a semantically similar alternative.
+#
+# 6. Before generating the final decomposition, verify that:
+#    - every referenced object exists in the available objects list;
+#    - every selected action is supported by the environment;
+#    - the sequence of actions can achieve the requested goal;
+#    - no unnecessary action has been included.
+#
+# 7. Preserve dependencies between actions.
+#    Actions that depend on an earlier action must be executed
+#    sequentially. Independent subtasks may be parallelized only
+#    when doing so does not introduce object or robot conflicts.
