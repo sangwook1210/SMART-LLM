@@ -166,3 +166,38 @@ objects = [{'name': 'SaltShaker', 'mass': 1.0}, {'name': 'SoapBottle', 'mass': 5
 # 8. Before producing the final allocation, verify that every action
 #    in the decomposed plan is assigned to a robot that can perform it,
 #    and that all required subtasks are covered.
+
+
+# ============================================================
+# IMPORTANT: Cross-stage consistency rules for task allocation
+# ============================================================
+# 1. Treat the subtasks and action sequence produced by the
+#    GENERAL TASK DECOMPOSITION stage as the source of truth.
+#    Allocation must assign the decomposed subtasks; it must not
+#    independently reinterpret or regenerate the main task.
+#
+# 2. Do not silently remove, add, rename, or modify subtasks or
+#    actions from the decomposed plan.
+#
+# 3. If an object or action in the decomposed plan appears invalid
+#    when compared with the supplied environment or robot skills,
+#    explicitly report the inconsistency and explain the reason.
+#    Do not silently omit the affected requirement.
+#
+# 4. If the decomposition stage says an object is unavailable,
+#    but the allocation-stage environment data contains a reasonable
+#    matching object, report the mismatch. Do not silently choose
+#    a different interpretation.
+#
+# 5. Preserve all action dependencies and the sequential/parallel
+#    relationships specified by the decomposition stage.
+#
+# 6. Before finalizing allocation, verify that every decomposed
+#    subtask is covered and that every action is assigned to a
+#    robot that has the required skill. For team allocation, make
+#    the responsible robot for each action explicit.
+#
+# 7. If a subtask cannot be performed by any valid robot or team,
+#    mark it as infeasible and identify the missing skill or
+#    insufficient capacity. Do not generate a partial allocation
+#    that presents the omitted work as completed.

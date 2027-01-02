@@ -423,3 +423,35 @@ put_apple_in_fridge()
 #    Actions that depend on an earlier action must be executed
 #    sequentially. Independent subtasks may be parallelized only
 #    when doing so does not introduce object or robot conflicts.
+
+
+# ============================================================
+# IMPORTANT: Object name matching and environment validation
+# ============================================================
+# 1. Ground all actions in the available environment objects.
+#    Use only objects that exist in the provided `objects` list.
+#    Do not invent objects or substitute an object with another
+#    object merely because they have similar functions.
+#
+# 2. Match natural-language object names to the closest valid
+#    object name in the provided environment list.
+#    A wording difference does not mean that the object is absent.
+#
+#    Examples:
+#    - "mobile phone" may refer to "CellPhone" if CellPhone exists.
+#    - "baseball bat" may refer to "BaseballBat" if BaseballBat exists.
+#    - "tennis racket" may refer to "TennisRacket" if TennisRacket exists.
+#
+# 3. Before declaring an object unavailable, compare the task wording
+#    against all names in the provided object list. Consider clear
+#    synonyms, spacing, capitalization, and singular/plural forms.
+#    Do not map two distinct objects to the same object unless the
+#    task and environment clearly support that interpretation.
+#
+# 4. Use only the matched environment object name in generated actions.
+#    If no reasonable match exists, explicitly report the object as
+#    unavailable instead of inventing a replacement.
+#
+# 5. Before producing the final decomposition, verify that every
+#    referenced object exists and every requested goal condition is
+#    represented by the generated subtasks and actions.

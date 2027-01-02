@@ -234,3 +234,38 @@ pick_up_fork([robots[0],robots[1]])
 throw_fork_in_trash([robots[0],robots[2]])
 
 # Task throw the fork in the trash is done
+
+# ============================================================
+# IMPORTANT: Cross-stage consistency and code validation rules
+# ============================================================
+# 1. Generate executable code only from the allocated plan.
+#    Do not add new actions or omit actions from that plan.
+#
+# 2. Preserve the decomposition-stage task requirements and the
+#    allocation-stage subtask coverage. Every required subtask
+#    must be represented in the generated code.
+#
+# 3. For each action, use the robot explicitly assigned to that
+#    action by the allocation result. Do not call an action with
+#    a robot that does not possess the required skill.
+#
+# 4. For a robot team, pass the correct robot or robot list in the
+#    exact format expected by the available action API and examples.
+#    Do not assume that all team members can perform every action.
+#
+# 5. Preserve action dependencies. Do not run dependent actions in
+#    parallel. Parallelize only independent subtasks and avoid
+#    conflicting simultaneous use of the same object or robot.
+#
+# 6. Do not silently replace unavailable objects with other objects.
+#    Use the environment object names established during decomposition.
+#
+# 7. Before returning code, check that:
+#    - every allocated subtask is implemented;
+#    - every required action is present and in a valid order;
+#    - every action is assigned to a capable robot;
+#    - object names match the provided environment;
+#    - no unallocated or unnecessary action has been introduced.
+#
+# 8. If the allocated plan is incomplete or infeasible, report the
+#    issue explicitly instead of generating code that appears complete.
