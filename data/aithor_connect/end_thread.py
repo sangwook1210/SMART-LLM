@@ -1,3 +1,6 @@
+import json
+from datetime import datetime, timezone
+
 # Generated SMART-LLM plans may start independent subtask threads. Wait for
 # those producer threads first; otherwise the executor could stop while a
 # robot is still navigating or before a later action is submitted.
@@ -108,5 +111,57 @@ if tc == 1 and ru == 1:
     sr = 1
 
 print (f"SR:{sr}, TC:{tc}, GCR:{gcr}, Exec:{exec}, RU:{ru}")
+
+# Persist execution metrics separately from LLM planning metrics.
+run_elapsed_seconds = time.perf_counter() - RUN_START_TIME
+controller_step_count = sum(len(values) for values in STEP_TIME_STATS.values())
+controller_step_seconds = sum(sum(values) for values in STEP_TIME_STATS.values())
+step_timing_summary = {
+    action_name: {
+        "count": len(values),
+        "total_seconds": sum(values),
+        "average_seconds": (sum(values) / len(values)) if values else 0.0,
+        "max_seconds": max(values) if values else 0.0,
+    }
+    for action_name, values in STEP_TIME_STATS.items()
+}
+execution_metrics = {
+    "system": "SMART-LLM",
+    "task": os.path.basename(SCRIPT_DIR).rsplit("_plans_", 1)[0],
+    "floor_plan": floor_no,
+    "robot_count": no_robot,
+    "run_started_at_utc": datetime.fromtimestamp(
+        time.time() - run_elapsed_seconds, timezone.utc
+    ).isoformat(),
+    "run_finished_at_utc": datetime.now(timezone.utc).isoformat(),
+    "execution_wall_time_seconds": run_elapsed_seconds,
+    "plan_action_count": PLAN_ACTION_COUNT,
+    "controller_step_count": controller_step_count,
+    "controller_step_total_seconds": controller_step_seconds,
+    "object_interaction_attempts": total_exec,
+    "object_interaction_successes": success_exec,
+    "execution_action_success_rate": exec,
+    "success_rate": sr,
+    "task_completion": tc,
+    "goal_condition_rate": gcr,
+    "goal_conditions_completed": gcr_complete,
+    "goal_conditions_total": gcr_tasks,
+    "robot_utilization": ru,
+    "transition_count": no_trans,
+    "transition_ground_truth": no_trans_gt,
+    "transition_max": max_trans,
+    "frame_count": FRAME_COUNTER,
+    "controller_step_timing_by_action": step_timing_summary,
+    "metric_notes": {
+        "execution_action_success_rate": "Successful object-interaction actions divided by attempted object-interaction actions; excludes navigation primitives.",
+        "execution_wall_time_seconds": "Measured from executable-plan module startup, including AI2-THOR setup and task execution, but excluding video encoding performed after this metric is written.",
+        "controller_step_total_seconds": "Sum of durations measured around Controller.step calls; concurrent wall time is not additive to total run wall time.",
+        "robot_utilization": "Existing SMART-LLM RU calculation, preserved without changing its definition.",
+    },
+}
+metrics_path = os.path.join(SCRIPT_DIR, "execution_metrics.json")
+with open(metrics_path, "w", encoding="utf-8") as metrics_file:
+    json.dump(execution_metrics, metrics_file, ensure_ascii=False, indent=2)
+print(f"[METRICS SAVED] {metrics_path}")
 
 generate_video()

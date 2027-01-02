@@ -7,6 +7,8 @@ RENDER_HEIGHT = 500
 
 total_exec = 0
 success_exec = 0
+PLAN_ACTION_COUNT = 0
+RUN_START_TIME = time.perf_counter()
 
 c = Controller(
     width=RENDER_WIDTH,
@@ -199,7 +201,7 @@ def timed_controller_step(action_name, **kwargs):
 
 
 def exec_actions():
-    global total_exec, success_exec, FRAME_COUNTER
+    global total_exec, success_exec, FRAME_COUNTER, PLAN_ACTION_COUNT
     FRAME_COUNTER = 0
 
     # Recreate image folders for this run.
@@ -547,6 +549,7 @@ def exec_actions():
             # actual Controller.step() (including navigation primitives).
             if multi_agent_event is not None:
                 action_count += 1
+                PLAN_ACTION_COUNT += 1
 
             act["_event"] = multi_agent_event
 
@@ -918,19 +921,15 @@ def CloseObject(robot, sw_obj):
     if recp_id is not None:
         recp_id = None
     
-# Set this to an exact AI2-THOR Vase objectId to force a particular instance.
-# Change the coordinates below if you want to test another Vase in the scene.
-VASE_OBJECT_ID = "Vase|-04.22|+00.70|-05.05"
-
-
 def BreakObject(robot, sw_obj):
+    """Break the requested object instance without hard-coding a scene ID.
+
+    A generic object type (for example, "Vase") resolves to the first matching
+    instance in the current scene. A full AI2-THOR objectId remains supported
+    when a generated plan explicitly identifies one.
+    """
     robot_name = robot['name']
     agent_id = int(robot_name[-1]) - 1
-
-    # If the plan asks for the generic name "Vase", use the exact ID above.
-    # Passing a full objectId directly to BreakObject also selects that exact instance.
-    if sw_obj == "Vase" and VASE_OBJECT_ID:
-        sw_obj = VASE_OBJECT_ID
     sw_obj_id = find_scene_object_id(sw_obj)
 
     # GoToObject is idempotent: if the plan already navigated to this object,

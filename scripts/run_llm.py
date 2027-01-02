@@ -7,6 +7,7 @@ from pathlib import Path
 from datetime import datetime
 import random
 import subprocess
+import time
 
 from openai import OpenAI
 import ai2thor.controller
@@ -19,17 +20,32 @@ import resources.robots as robots
 
 
 client = None
+LLM_METRICS = {
+    "api_call_count": 0,
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0,
+    "api_call_seconds": 0.0,
+}
 
 def LM(prompt, gpt_version, max_tokens=128,
        temperature=0, stop=None, logprobs=1,
        frequency_penalty=0):
 
+    request_start = time.perf_counter()
     response = client.chat.completions.create(
         model=gpt_version,
         messages=prompt,
         max_completion_tokens=max_tokens,
         reasoning_effort="none"
     )
+    LLM_METRICS["api_call_count"] += 1
+    LLM_METRICS["api_call_seconds"] += time.perf_counter() - request_start
+    usage = getattr(response, "usage", None)
+    if usage is not None:
+        LLM_METRICS["prompt_tokens"] += int(getattr(usage, "prompt_tokens", 0) or 0)
+        LLM_METRICS["completion_tokens"] += int(getattr(usage, "completion_tokens", 0) or 0)
+        LLM_METRICS["total_tokens"] += int(getattr(usage, "total_tokens", 0) or 0)
 
     text = response.choices[0].message.content or ""
 
@@ -140,9 +156,14 @@ if __name__ == "__main__":
     prompt += "\n\n" + decompose_prompt
     
     print ("Generating Decompsed Plans...")
-    
+
+    planning_start = time.perf_counter()
+    decomposition_start = time.perf_counter()
     decomposed_plan = []
+    decomposition_metrics_by_task = []
     for task in test_tasks:
+        task_start = time.perf_counter()
+        usage_before = dict(LLM_METRICS)
         curr_prompt =  f"{prompt}\n\n# Task Description: {task}"
         
         if "gpt" not in args.gpt_version:
@@ -153,7 +174,17 @@ if __name__ == "__main__":
             _, text = LM(messages,args.gpt_version, max_tokens=1300, frequency_penalty=0.0)
 
         decomposed_plan.append(text)
-        
+        decomposition_metrics_by_task.append({
+            "time_seconds": time.perf_counter() - task_start,
+            "api_call_count": LLM_METRICS["api_call_count"] - usage_before["api_call_count"],
+            "prompt_tokens": LLM_METRICS["prompt_tokens"] - usage_before["prompt_tokens"],
+            "completion_tokens": LLM_METRICS["completion_tokens"] - usage_before["completion_tokens"],
+            "total_tokens": LLM_METRICS["total_tokens"] - usage_before["total_tokens"],
+            "api_call_seconds": LLM_METRICS["api_call_seconds"] - usage_before["api_call_seconds"],
+        })
+
+    decomposition_seconds = time.perf_counter() - decomposition_start
+    allocation_start = time.perf_counter()
     print ("Generating Allocation Solution...")
 
     ######## Train Task Allocation - SOLUTION ########
@@ -169,7 +200,10 @@ if __name__ == "__main__":
     prompt += "\n\n" + allocated_prompt + "\n\n"
     
     allocated_plan = []
+    allocation_metrics_by_task = []
     for i, plan in enumerate(decomposed_plan):
+        task_start = time.perf_counter()
+        usage_before = dict(LLM_METRICS)
         no_robot  = len(available_robots[i])
         curr_prompt = prompt + plan
         curr_prompt += f"\n# TASK ALLOCATION"
@@ -194,7 +228,17 @@ if __name__ == "__main__":
             _, text = LM(messages, args.gpt_version, max_tokens=400, frequency_penalty=0.69)
 
         allocated_plan.append(text)
-    
+        allocation_metrics_by_task.append({
+            "time_seconds": time.perf_counter() - task_start,
+            "api_call_count": LLM_METRICS["api_call_count"] - usage_before["api_call_count"],
+            "prompt_tokens": LLM_METRICS["prompt_tokens"] - usage_before["prompt_tokens"],
+            "completion_tokens": LLM_METRICS["completion_tokens"] - usage_before["completion_tokens"],
+            "total_tokens": LLM_METRICS["total_tokens"] - usage_before["total_tokens"],
+            "api_call_seconds": LLM_METRICS["api_call_seconds"] - usage_before["api_call_seconds"],
+        })
+
+    allocation_seconds = time.perf_counter() - allocation_start
+    code_generation_start = time.perf_counter()
     print ("Generating Allocated Code...")
     
     ######## Train Task Allocation - CODE Solution ########
@@ -205,6 +249,7 @@ if __name__ == "__main__":
     prompt += objects_ai
     
     code_plan = []
+    code_generation_metrics_by_task = []
 
     prompt_file1 = os.getcwd() + "/data/pythonic_plans/" + args.prompt_allocation_set + "_code.py"
     code_prompt_file = open(prompt_file1, "r")
@@ -214,6 +259,8 @@ if __name__ == "__main__":
     prompt += "\n\n" + code_prompt + "\n\n"
 
     for i, (plan, solution) in enumerate(zip(decomposed_plan,allocated_plan)):
+        task_start = time.perf_counter()
+        usage_before = dict(LLM_METRICS)
         curr_prompt = prompt + plan
         curr_prompt += f"\n# TASK ALLOCATION"
         curr_prompt += f"\n\nrobots = {available_robots[i]}"
@@ -286,7 +333,18 @@ if __name__ == "__main__":
             )
 
         code_plan.append(text)
-    
+        code_generation_metrics_by_task.append({
+            "time_seconds": time.perf_counter() - task_start,
+            "api_call_count": LLM_METRICS["api_call_count"] - usage_before["api_call_count"],
+            "prompt_tokens": LLM_METRICS["prompt_tokens"] - usage_before["prompt_tokens"],
+            "completion_tokens": LLM_METRICS["completion_tokens"] - usage_before["completion_tokens"],
+            "total_tokens": LLM_METRICS["total_tokens"] - usage_before["total_tokens"],
+            "api_call_seconds": LLM_METRICS["api_call_seconds"] - usage_before["api_call_seconds"],
+        })
+
+    code_generation_seconds = time.perf_counter() - code_generation_start
+    planning_seconds = time.perf_counter() - planning_start
+
     # save generated plan
     exec_folders = []
     if args.log_results:
@@ -320,4 +378,40 @@ if __name__ == "__main__":
                 
             with open(f"./logs/{folder_name}/code_plan.py", 'w') as x:
                 x.write(code_plan[idx])
+
+            generation_metrics = {
+                "system": "SMART-LLM",
+                "task": task,
+                "floor_plan": args.floor_plan,
+                "model": args.gpt_version,
+                "robot_count": len(available_robots[idx]),
+                "planning_time_seconds": (
+                    decomposition_metrics_by_task[idx]["time_seconds"]
+                    + allocation_metrics_by_task[idx]["time_seconds"]
+                    + code_generation_metrics_by_task[idx]["time_seconds"]
+                ),
+                "decomposition_time_seconds": decomposition_metrics_by_task[idx]["time_seconds"],
+                "allocation_time_seconds": allocation_metrics_by_task[idx]["time_seconds"],
+                "code_generation_time_seconds": code_generation_metrics_by_task[idx]["time_seconds"],
+                "llm_api": {
+                    "api_call_count": (decomposition_metrics_by_task[idx]["api_call_count"]
+                        + allocation_metrics_by_task[idx]["api_call_count"]
+                        + code_generation_metrics_by_task[idx]["api_call_count"]),
+                    "prompt_tokens": (decomposition_metrics_by_task[idx]["prompt_tokens"]
+                        + allocation_metrics_by_task[idx]["prompt_tokens"]
+                        + code_generation_metrics_by_task[idx]["prompt_tokens"]),
+                    "completion_tokens": (decomposition_metrics_by_task[idx]["completion_tokens"]
+                        + allocation_metrics_by_task[idx]["completion_tokens"]
+                        + code_generation_metrics_by_task[idx]["completion_tokens"]),
+                    "total_tokens": (decomposition_metrics_by_task[idx]["total_tokens"]
+                        + allocation_metrics_by_task[idx]["total_tokens"]
+                        + code_generation_metrics_by_task[idx]["total_tokens"]),
+                    "api_call_seconds": (decomposition_metrics_by_task[idx]["api_call_seconds"]
+                        + allocation_metrics_by_task[idx]["api_call_seconds"]
+                        + code_generation_metrics_by_task[idx]["api_call_seconds"]),
+                },
+                "measurement_note": "Planning/API measurements only; simulator execution is recorded separately in execution_metrics.json.",
+            }
+            with open(f"./logs/{folder_name}/generation_metrics.json", "w", encoding="utf-8") as metrics_file:
+                json.dump(generation_metrics, metrics_file, ensure_ascii=False, indent=2)
             
