@@ -112,22 +112,14 @@ blinds_objects = [
     obj for obj in c.last_event.metadata["objects"]
     if obj.get("objectType") == "Blinds"
 ]
-
-# Set initial state to OPEN
 for blinds in blinds_objects:
-    if not blinds.get("isOpen", False):
-        event = c.step({
-            "action": "OpenObject",
-            "objectId": blinds["objectId"],
-            "forceAction": True,
-            "agentId": 0
-        })
-
-        print(
-            "[INITIALIZATION]",
-            "success =", event.metadata.get("lastActionSuccess"),
-            "error =", event.metadata.get("errorMessage")
-        )
+    print({
+        "objectId": blinds.get("objectId"),
+        "openable": blinds.get("openable"),
+        "isOpen": blinds.get("isOpen"),
+        "openness": blinds.get("openness"),
+        "visible": blinds.get("visible")
+    })
 
 
 # Verify
@@ -137,13 +129,6 @@ for obj in c.last_event.metadata["objects"]:
             "[VERIFY]",
             obj["objectId"],
             "isToggled =", obj.get("isToggled")
-        )
-        
-    if obj.get("objectType") == "Blinds":
-        print(
-            "[VERIFY]",
-            obj["objectId"],
-            "isOpen =", obj.get("isOpen")
         )
 
 print_object_information()
