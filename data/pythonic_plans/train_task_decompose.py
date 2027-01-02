@@ -562,3 +562,36 @@ put_apple_in_fridge()
 #
 # Do not copy this example blindly when the supplied object list or
 # task description differs. Match the current task and environment.
+
+# ============================================================
+# IMPORTANT: Environmental precondition and task dependency
+# ============================================================
+#
+# 1. Do not determine task dependencies solely by checking
+#    whether their final goal states are independent.
+#
+# 2. Consider the environmental conditions required when
+#    an action is performed, not only the final goal states.
+#
+# 3. If a task description specifies a condition that must
+#    be satisfied before another action is performed,
+#    represent that condition as a prerequisite subtask.
+#
+# 4. For the task "Open a book in a well lit room":
+#    - Turn on the LightSwitch first.
+#    - Open the Book only after the LightSwitch has been
+#      successfully turned on.
+#
+# 5. The required dependency is:
+#    SubTask 1: Turn on the LightSwitch.
+#    SubTask 2: Open the Book.
+#    SubTask 2 depends on SubTask 1.
+#
+# 6. Do not classify these subtasks as independent or
+#    parallelizable.
+#
+# 7. Preserve this dependency in the allocation and
+#    code generation stages.
+#
+# 8. Do not start the book-opening action in parallel
+#    with the lighting action.
