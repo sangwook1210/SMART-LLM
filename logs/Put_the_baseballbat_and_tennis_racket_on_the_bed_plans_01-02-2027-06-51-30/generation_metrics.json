@@ -1,0 +1,19 @@
+{
+  "system": "SMART-LLM",
+  "task": "Put the baseballbat and tennis racket on the bed",
+  "floor_plan": 303,
+  "model": "gpt-6-luna",
+  "robot_count": 2,
+  "planning_time_seconds": 5.423747963000096,
+  "decomposition_time_seconds": 2.0455030869998154,
+  "allocation_time_seconds": 1.8437567840001066,
+  "code_generation_time_seconds": 1.5344880920001742,
+  "llm_api": {
+    "api_call_count": 3,
+    "prompt_tokens": 19696,
+    "completion_tokens": 521,
+    "total_tokens": 20217,
+    "api_call_seconds": 5.423377164000158
+  },
+  "measurement_note": "Planning/API measurements only; simulator execution is recorded separately in execution_metrics.json."
+}

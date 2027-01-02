@@ -1,0 +1,19 @@
+{
+  "system": "SMART-LLM",
+  "task": "Put the book in the box and Turn on the mobile phone",
+  "floor_plan": 303,
+  "model": "gpt-6-luna",
+  "robot_count": 4,
+  "planning_time_seconds": 6.6212052519999816,
+  "decomposition_time_seconds": 2.6762036599998282,
+  "allocation_time_seconds": 2.333939270999963,
+  "code_generation_time_seconds": 1.6110623210001904,
+  "llm_api": {
+    "api_call_count": 3,
+    "prompt_tokens": 20051,
+    "completion_tokens": 595,
+    "total_tokens": 20646,
+    "api_call_seconds": 6.6209784379993835
+  },
+  "measurement_note": "Planning/API measurements only; simulator execution is recorded separately in execution_metrics.json."
+}

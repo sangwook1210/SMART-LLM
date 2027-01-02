@@ -1,0 +1,19 @@
+{
+  "system": "SMART-LLM",
+  "task": "Break the Cellphone and Close the blinds",
+  "floor_plan": 303,
+  "model": "gpt-6-luna",
+  "robot_count": 3,
+  "planning_time_seconds": 6.567730376999862,
+  "decomposition_time_seconds": 2.699011534999954,
+  "allocation_time_seconds": 2.5159812460001376,
+  "code_generation_time_seconds": 1.3527375959997698,
+  "llm_api": {
+    "api_call_count": 3,
+    "prompt_tokens": 19627,
+    "completion_tokens": 518,
+    "total_tokens": 20145,
+    "api_call_seconds": 6.567555016999904
+  },
+  "measurement_note": "Planning/API measurements only; simulator execution is recorded separately in execution_metrics.json."
+}

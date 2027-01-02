@@ -1,0 +1,19 @@
+{
+  "system": "SMART-LLM",
+  "task": "Turn on the laptop",
+  "floor_plan": 303,
+  "model": "gpt-6-luna",
+  "robot_count": 1,
+  "planning_time_seconds": 6.454848890999983,
+  "decomposition_time_seconds": 1.8219566090001535,
+  "allocation_time_seconds": 1.8327893979999317,
+  "code_generation_time_seconds": 2.800102883999898,
+  "llm_api": {
+    "api_call_count": 3,
+    "prompt_tokens": 19236,
+    "completion_tokens": 233,
+    "total_tokens": 19469,
+    "api_call_seconds": 6.45468714000026
+  },
+  "measurement_note": "Planning/API measurements only; simulator execution is recorded separately in execution_metrics.json."
+}
