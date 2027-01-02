@@ -43,18 +43,18 @@ multi_agent_event = c.step(dict(
     renderInstanceSegmentation=False
     ))
 
-# Set initial scene state (not a robot task)
-light_switches = [
-    obj for obj in c.last_event.metadata["objects"]
-    if obj["objectType"] == "LightSwitch"
-]
+# Set initial LightSwitch state to OFF
+event = c.step({
+    "action": "SetObjectToggles",
+    "objectToggles": [
+        {
+            "objectType": "LightSwitch",
+            "isOn": False
+        }
+    ]
+})
 
-for light_switch in light_switches:
-    c.step({
-        "action": "SetObjectToggled",
-        "objectId": light_switch["objectId"],
-        "isToggled": False
-    })
+print("[INITIALIZATION]", event.metadata.get("lastActionSuccess"))
 
 # add a top view camera
 event = c.step(action="GetMapViewCameraProperties")
