@@ -426,32 +426,139 @@ put_apple_in_fridge()
 
 
 # ============================================================
-# IMPORTANT: Object name matching and environment validation
+# CRITICAL: Decomposition must not fail because of robot skills
+# Targeted rules for tasks such as:
+# "Open a book in a well lit room"
 # ============================================================
-# 1. Ground all actions in the available environment objects.
-#    Use only objects that exist in the provided `objects` list.
-#    Do not invent objects or substitute an object with another
-#    object merely because they have similar functions.
 #
-# 2. Match natural-language object names to the closest valid
-#    object name in the provided environment list.
-#    A wording difference does not mean that the object is absent.
+# A. Separate ACTION AVAILABILITY from ROBOT CAPABILITY.
 #
-#    Examples:
-#    - "mobile phone" may refer to "CellPhone" if CellPhone exists.
-#    - "baseball bat" may refer to "BaseballBat" if BaseballBat exists.
-#    - "tennis racket" may refer to "TennisRacket" if TennisRacket exists.
+# 1. The action names listed in the prompt prefix after
+#    `from skills import` describe the available action API.
+#    They are not a list of skills owned by one particular robot.
 #
-# 3. Before declaring an object unavailable, compare the task wording
-#    against all names in the provided object list. Consider clear
-#    synonyms, spacing, capitalization, and singular/plural forms.
-#    Do not map two distinct objects to the same object unless the
-#    task and environment clearly support that interpretation.
+# 2. If an action name is present in that action/API list, treat it
+#    as an available action for task decomposition. For example,
+#    `GoToObject`, `OpenObject`, and `SwitchOn` are available when
+#    they appear in that list.
 #
-# 4. Use only the matched environment object name in generated actions.
-#    If no reasonable match exists, explicitly report the object as
-#    unavailable instead of inventing a replacement.
+# 3. Do NOT say that an action is "not imported", "not available",
+#    or that the task cannot be decomposed merely because you have
+#    not been given the robot list or because no single robot is
+#    known to possess every required skill.
 #
-# 5. Before producing the final decomposition, verify that every
-#    referenced object exists and every requested goal condition is
-#    represented by the generated subtasks and actions.
+# 4. The decomposition input contains the task description, the
+#    environment object list, and the action/API vocabulary. It may
+#    not contain the available robot list. Therefore, do not try to
+#    decide which robot can execute each action at this stage.
+#
+# 5. Robot-specific skill feasibility, robot identity, mass capacity,
+#    and assignment are the responsibility of the TASK ALLOCATION
+#    stage. Decomposition must identify the actions and skills needed
+#    to achieve the goal, even when those skills may be distributed
+#    across different robots.
+#
+# B. Extract the complete goal before planning.
+#
+# 6. Read the task description and identify every required final
+#    object condition. A task containing two conditions must produce
+#    subtasks for both conditions.
+#
+# 7. For "Open a book in a well lit room", interpret the requirements
+#    as:
+#      - Book must reach the OPENED state.
+#      - The room lighting requirement must be satisfied.
+#
+# 8. When `Book` and `LightSwitch` both exist in the supplied object
+#    list, use those exact environment names. Do not claim either
+#    object is missing.
+#
+# 9. When the task asks for a well-lit room and `LightSwitch` exists,
+#    use `SwitchOn('LightSwitch')` to satisfy the lighting condition,
+#    unless the task explicitly specifies another light source or
+#    the task/environment information clearly requires a different one.
+#
+# C. Construct the decomposition from the available action vocabulary.
+#
+# 10. For the book-opening requirement, use the available navigation
+#     and opening actions:
+#       GoToObject('Book')
+#       OpenObject('Book')
+#
+# 11. For the lighting requirement, use the available navigation and
+#     switch action:
+#       GoToObject('LightSwitch')
+#       SwitchOn('LightSwitch')
+#
+# 12. Do not add `PickupObject('Book')` unless the task, environment
+#     rules, or supplied examples establish that pickup is necessary.
+#     Opening the book is the requested state change; do not introduce
+#     an unrelated manipulation step.
+#
+# 13. The book-opening subtask and lighting subtask are independent
+#     at the goal level. They may be listed as independent subtasks.
+#     Do not invent a dependency between them. The later allocation
+#     stage decides whether the available robots can execute them
+#     concurrently or must serialize them.
+#
+# D. Required output and self-check.
+#
+# 14. Always return a concrete GENERAL TASK DECOMPOSITION when the
+#     requested objects exist and the required action names are in
+#     the supplied action/API vocabulary. Do not replace the plan
+#     with a natural-language refusal or an empty response.
+#
+# 15. Follow the same structure used by the examples:
+#       # GENERAL TASK DECOMPOSITION
+#       # Independent subtasks:
+#       # SubTask 1: ...
+#       # SubTask 2: ...
+#       # CODE
+#       def ...():
+#           ...
+#
+# 16. At the end, verify each requirement separately:
+#       - Is every goal condition represented by at least one subtask?
+#       - Does every referenced object exist in `objects`?
+#       - Is every action name present in the supplied action/API list?
+#       - Have robot assignment and robot-specific feasibility been
+#         left for the allocation stage?
+#       - Have unnecessary actions and unsupported assumptions been
+#         avoided?
+#
+# 17. If a required object is genuinely absent, identify only that
+#     object as unavailable and still decompose any other achievable
+#     parts of the task. Do not incorrectly report an action as
+#     unavailable when it appears in the action/API vocabulary.
+#
+# ============================================================
+# TARGETED EXAMPLE: Open a book in a well lit room
+# ============================================================
+#
+# Given:
+#   Task Description: Open a book in a well lit room
+#   Available objects include: Book, LightSwitch
+#   Available action/API names include:
+#   GoToObject, OpenObject, SwitchOn
+#
+# Expected decomposition:
+#
+# GENERAL TASK DECOMPOSITION
+# Independent subtasks:
+# SubTask 1: Open the Book.
+#   (Skills Required: GoToObject, OpenObject)
+# SubTask 2: Turn on the LightSwitch.
+#   (Skills Required: GoToObject, SwitchOn)
+# The two subtasks are independent at the goal level.
+#
+# CODE
+# def open_book():
+#     GoToObject('Book')
+#     OpenObject('Book')
+#
+# def turn_on_light():
+#     GoToObject('LightSwitch')
+#     SwitchOn('LightSwitch')
+#
+# Do not copy this example blindly when the supplied object list or
+# task description differs. Match the current task and environment.
