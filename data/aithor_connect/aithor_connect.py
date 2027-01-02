@@ -66,6 +66,28 @@ def get_scene_objects(event=None):
     except (AttributeError, IndexError, TypeError):
         return event.metadata.get("objects", [])
 
+# Initialize the LightSwitch state to OFF
+light_switches = [
+    obj for obj in get_scene_objects()
+    if obj.get("objectType") == "LightSwitch"
+]
+
+for light_switch in light_switches:
+    if light_switch.get("isToggled", False):
+        event = c.step(dict(
+            action="ToggleObjectOff",
+            objectId=light_switch["objectId"],
+            agentId=0
+        ))
+
+        print(
+            "[INITIALIZATION] LightSwitch OFF:",
+            event.metadata.get("lastActionSuccess"),
+            event.metadata.get("errorMessage")
+        )
+
+# Print initial object information
+print_object_information()
 
 def print_object_information(title="OBJECT INFORMATION", object_types=None):
     """Print useful object states; object_types=None prints every scene object."""
