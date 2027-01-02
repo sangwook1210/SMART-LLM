@@ -43,19 +43,6 @@ multi_agent_event = c.step(dict(
     renderInstanceSegmentation=False
     ))
 
-# Set initial LightSwitch state to OFF
-event = c.step({
-    "action": "SetObjectToggles",
-    "objectToggles": [
-        {
-            "objectType": "LightSwitch",
-            "isOn": False
-        }
-    ]
-})
-
-print("[INITIALIZATION]", event.metadata.get("lastActionSuccess"))
-
 # add a top view camera
 event = c.step(action="GetMapViewCameraProperties")
 event = c.step(action="AddThirdPartyCamera", **event.metadata["actionReturn"])
@@ -99,6 +86,36 @@ def print_object_information(title="OBJECT INFORMATION", object_types=None):
     print("========================================\\n")
 
 
+# Find LightSwitch objects
+light_switches = [
+    obj for obj in c.last_event.metadata["objects"]
+    if obj.get("objectType") == "LightSwitch"
+]
+
+# Set initial state to OFF
+for light_switch in light_switches:
+    if light_switch.get("isToggled", False):
+        event = c.step({
+            "action": "ToggleObjectOff",
+            "objectId": light_switch["objectId"],
+            "forceAction": True,
+            "agentId": 0
+        })
+
+        print(
+            "[INITIALIZATION]",
+            "success =", event.metadata.get("lastActionSuccess"),
+            "error =", event.metadata.get("errorMessage")
+        )
+
+# Verify
+for obj in c.last_event.metadata["objects"]:
+    if obj.get("objectType") == "LightSwitch":
+        print(
+            "[VERIFY]",
+            obj["objectId"],
+            "isToggled =", obj.get("isToggled")
+        )
 
 print_object_information()
 # print (objs)
