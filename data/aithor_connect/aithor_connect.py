@@ -72,23 +72,6 @@ light_switches = [
     if obj.get("objectType") == "LightSwitch"
 ]
 
-for light_switch in light_switches:
-    if light_switch.get("isToggled", False):
-        event = c.step(dict(
-            action="ToggleObjectOff",
-            objectId=light_switch["objectId"],
-            agentId=0
-        ))
-
-        print(
-            "[INITIALIZATION] LightSwitch OFF:",
-            event.metadata.get("lastActionSuccess"),
-            event.metadata.get("errorMessage")
-        )
-
-# Print initial object information
-print_object_information()
-
 def print_object_information(title="OBJECT INFORMATION", object_types=None):
     """Print useful object states; object_types=None prints every scene object."""
     print(f"\\n========== {title} ==========")
@@ -109,6 +92,20 @@ def print_object_information(title="OBJECT INFORMATION", object_types=None):
     print("========================================\\n")
 
 
+for light_switch in light_switches:
+    if light_switch.get("isToggled", False):
+        event = c.step(dict(
+            action="ToggleObjectOff",
+            objectId=light_switch["objectId"],
+            agentId=0
+        ))
+
+        print(
+            "[INITIALIZATION] LightSwitch OFF:",
+            event.metadata.get("lastActionSuccess"),
+            event.metadata.get("errorMessage")
+        )
+        
 print_object_information()
 # print (objs)
     
